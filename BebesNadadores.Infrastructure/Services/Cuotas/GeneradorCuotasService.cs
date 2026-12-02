@@ -15,6 +15,26 @@ public sealed class GeneradorCuotasService(
     IConfiguracionSistemaService configuracionService
 ) : IGeneradorCuotasService
 {
+    // Una cuota mensual requiere una inscripción con turno vigente del ciclo correspondiente.
+    // Solo los adelantos manuales de meses futuros admiten ciclos en borrador.
+    private static IQueryable<Inscripcion> ConTurnoFacturable(
+        IQueryable<Inscripcion> inscripciones, DateOnly periodo, bool permitirBorrador)
+        => inscripciones.Where(x => x.Turnos.Any(it =>
+            it.Turno.Estado == EstadoTurno.Activo
+            && it.Turno.VigenteDesde <= periodo
+            && (!it.Turno.VigenteHasta.HasValue || it.Turno.VigenteHasta.Value >= periodo)
+            && it.Turno.CicloLectivo != null
+            && it.Turno.CicloLectivo.FechaInicio <= periodo
+            && it.Turno.CicloLectivo.FechaFin >= periodo
+            && (it.Turno.CicloLectivo.Estado == EstadoCicloLectivo.Publicado
+                || (permitirBorrador && it.Turno.CicloLectivo.Estado == EstadoCicloLectivo.Borrador))));
+
+    private static bool EsAdelanto(DateOnly periodo)
+    {
+        var hoy = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
+        return periodo > new DateOnly(hoy.Year, hoy.Month, 1);
+    }
+
     // Generación manual de uno o varios períodos: todo el lote en una transacción.
     public Task<GeneracionCuotasResultadoDto> GenerarPeriodosAsync(DateOnly inicio, int cantidad,
         Guid? bebeId = null, Guid? usuarioId = null, CancellationToken ct = default)
@@ -36,7 +56,7 @@ public sealed class GeneradorCuotasService(
         for (var n = 0; n < cantidad; n++)
         {
             var periodo = inicio.AddMonths(n);
-            var inscripciones = await db.Inscripciones.AsNoTracking().Include(x => x.Bebe).Include(x => x.Plan)
+            var inscripciones = await ConTurnoFacturable(db.Inscripciones.AsNoTracking().Include(x => x.Bebe).Include(x => x.Plan), periodo, EsAdelanto(periodo))
                 .Where(x => (!bebeId.HasValue || x.BebeId == bebeId.Value)
                     && x.Estado == EstadoInscripcion.Activa && x.Bebe.Estado == EstadoBebe.Activo
                     && x.FechaInicio <= periodo && (!x.FechaFin.HasValue || x.FechaFin.Value >= periodo))
@@ -47,7 +67,7 @@ public sealed class GeneradorCuotasService(
             if (inscripciones.Count == 0)
             {
                 if (bebeId.HasValue && cuotas.Any(x => x.Estado != EstadoCuota.Anulada)) { existentes++; continue; }
-                errores.Add($"{periodo:MM/yyyy}: no hay inscripciones activas para el período. Revisá el ciclo lectivo.");
+                errores.Add($"{periodo:MM/yyyy}: no hay inscripciones con turno y ciclo lectivo vigentes para el período. Si el natatorio está cerrado, elegí otro mes.");
                 continue;
             }
             var tarifas = await db.TarifasPlan.AsNoTracking().Where(x => x.VigenciaDesde <= periodo
@@ -123,15 +143,14 @@ public sealed class GeneradorCuotasService(
             return new GeneracionCuotaIndividualDto(existente.Id, periodo, existente.Importe, true);
         }
 
-        var inscripcion = await db.Inscripciones.AsNoTracking()
-            .Include(x => x.Bebe)
+        var inscripcion = await ConTurnoFacturable(db.Inscripciones.AsNoTracking().Include(x => x.Bebe), periodo, EsAdelanto(periodo))
             .Where(x => x.BebeId == bebeId
                 && x.Estado == EstadoInscripcion.Activa
                 && x.Bebe.Estado == EstadoBebe.Activo
                 && x.FechaInicio <= periodo
                 && (!x.FechaFin.HasValue || x.FechaFin.Value >= periodo))
             .OrderByDescending(x => x.FechaInicio).FirstOrDefaultAsync(ct)
-            ?? throw new InvalidOperationException("El bebé no tiene una inscripción activa para el mes elegido. Revisá su inscripción antes de generar la cuota.");
+            ?? throw new InvalidOperationException("El bebé no tiene una inscripción activa con turno y ciclo lectivo vigentes para el mes elegido.");
 
         var tarifa = await db.TarifasPlan.AsNoTracking()
             .Where(x => x.PlanId == inscripcion.PlanId
@@ -141,7 +160,7 @@ public sealed class GeneradorCuotasService(
             ?? throw new InvalidOperationException("No hay una tarifa vigente para el plan en ese período.");
         var importe = ReglasCuota.CalcularImporteMensual(
             tarifa.PrecioMensual, inscripcion.TipoDescuento, inscripcion.ValorDescuento);
-        var vence = new DateOnly(periodo.Year, periodo.Month, config.DiaVencimientoCuota);
+        var vence = new DateOnly(periodo.Year, periodo.Month, Math.Min(config.DiaVencimientoCuota, DateTime.DaysInMonth(periodo.Year, periodo.Month)));
         var cuota = new Cuota
         {
             InscripcionId = inscripcion.Id,
@@ -203,10 +222,10 @@ public sealed class GeneradorCuotasService(
         var fechaVencimiento = new DateOnly(
             periodo.Year,
             periodo.Month,
-            configuracion.DiaVencimientoCuota
+            Math.Min(configuracion.DiaVencimientoCuota, DateTime.DaysInMonth(periodo.Year, periodo.Month))
         );
 
-        var hoy = DateOnly.FromDateTime(DateTime.Today);
+        var hoy = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
 
         var advertencias = new List<string>();
 
@@ -247,18 +266,15 @@ public sealed class GeneradorCuotasService(
          * Noviembre pertenece al Plan B.
          */
 
-       var inscripciones = await db
-    .Inscripciones.AsNoTracking()
-    .Include(x => x.Bebe)
-    .Where(x =>
-        x.FechaInicio <= periodo
-        && (!x.FechaFin.HasValue || x.FechaFin.Value >= periodo)
-        && x.Estado == EstadoInscripcion.Activa
-        && x.Bebe.Estado == EstadoBebe.Activo
-    )
-    .OrderBy(x => x.Bebe.Apellido)
-    .ThenBy(x => x.Bebe.Nombre)
-    .ToListAsync(ct);
+        var candidatas = await ConTurnoFacturable(
+                db.Inscripciones.AsNoTracking().Include(x => x.Bebe), periodo, false)
+            .Where(x => x.FechaInicio <= periodo
+                && (!x.FechaFin.HasValue || x.FechaFin.Value >= periodo)
+                && x.Estado == EstadoInscripcion.Activa
+                && x.Bebe.Estado == EstadoBebe.Activo)
+            .OrderByDescending(x => x.FechaInicio).ThenBy(x => x.Id)
+            .ToListAsync(ct);
+        var inscripciones = candidatas.GroupBy(x => x.BebeId).Select(g => g.First()).ToList();
 
         evaluadas = inscripciones.Count;
 
@@ -273,37 +289,14 @@ public sealed class GeneradorCuotasService(
         // CUOTAS YA EXISTENTES
         // =====================================================
 
-        var inscripcionIds = inscripciones.Select(x => x.Id).ToList();
-
-        var cuotasExistentes = await db
-            .Cuotas.AsNoTracking()
-            .Where(x => x.Periodo == periodo && inscripcionIds.Contains(x.InscripcionId))
-            .Select(x => x.InscripcionId)
-            .ToListAsync(ct);
-
-        var existentes = cuotasExistentes.ToHashSet();
-
-        /*
-         * La cuota es del BEBÉ por período, no de la inscripción.
-         *
-         * Caso: cambio de plan aplicado el día 1. La inscripción
-         * vieja ya tiene la cuota del mes (generada a las 03:05) y
-         * la nueva arranca ese mismo día 1. Sin este control se
-         * generaba una segunda cuota del mismo mes.
-         */
-        var bebeIds = inscripciones.Select(x => x.BebeId).Distinct().ToList();
-
-        var bebesConCuota = (
-            await db
-                .Cuotas.AsNoTracking()
-                .Where(x =>
-                    x.Periodo == periodo
-                    && x.Estado != EstadoCuota.Anulada
-                    && bebeIds.Contains(x.Inscripcion.BebeId)
-                )
-                .Select(x => x.Inscripcion.BebeId)
-                .ToListAsync(ct)
-        ).ToHashSet();
+        var bebeIds = inscripciones.Select(x => x.BebeId).ToList();
+        // Incluye anuladas: reactivar es una decisión administrativa, no automática.
+        var cuotasDelPeriodo = await db.Cuotas.AsNoTracking()
+            .Where(x => x.Periodo == periodo && bebeIds.Contains(x.Inscripcion.BebeId))
+            .Select(x => new { x.Inscripcion.BebeId, x.Estado }).ToListAsync(ct);
+        var bebesConCuota = cuotasDelPeriodo.Select(x => x.BebeId).ToHashSet();
+        var bebesConCuotaVigente = cuotasDelPeriodo
+            .Where(x => x.Estado != EstadoCuota.Anulada).Select(x => x.BebeId).ToHashSet();
 
         // =====================================================
         // TARIFAS VIGENTES
@@ -321,6 +314,19 @@ public sealed class GeneradorCuotasService(
             .OrderByDescending(x => x.VigenciaDesde)
             .ToListAsync(ct);
 
+        // Validar todas las tarifas antes de generar: no dejar un lote parcial.
+        var sinTarifaInscripciones = inscripciones.Where(x => !bebesConCuota.Contains(x.BebeId)
+            && !tarifas.Any(t => t.PlanId == x.PlanId)).ToList();
+        if (sinTarifaInscripciones.Count > 0)
+        {
+            foreach (var i in sinTarifaInscripciones)
+                advertencias.Add($"{i.Bebe.Apellido}, {i.Bebe.Nombre}: falta tarifa vigente para {periodo:MM/yyyy}.");
+            advertencias.Insert(0, "Generación automática omitida: configurá todas las tarifas vigentes antes de reintentar.");
+            await transaction.CommitAsync(ct);
+            return new GeneracionCuotasResultadoDto(periodo, evaluadas, 0,
+                inscripciones.Count(x => bebesConCuota.Contains(x.BebeId)), sinTarifaInscripciones.Count, advertencias);
+        }
+
         // =====================================================
         // GENERAR
         // =====================================================
@@ -331,7 +337,7 @@ public sealed class GeneradorCuotasService(
             // YA EXISTE
             // ---------------------------------------------
 
-            if (existentes.Contains(inscripcion.Id) || bebesConCuota.Contains(inscripcion.BebeId))
+            if (bebesConCuota.Contains(inscripcion.BebeId))
             {
                 yaExistentes++;
 
@@ -341,7 +347,8 @@ public sealed class GeneradorCuotasService(
                  * al período se intente aplicar
                  * cualquier saldo a favor.
                  */
-                bebeIdsParaAplicarSaldo.Add(inscripcion.BebeId);
+                if (bebesConCuotaVigente.Contains(inscripcion.BebeId))
+                    bebeIdsParaAplicarSaldo.Add(inscripcion.BebeId);
 
                 continue;
             }
@@ -383,7 +390,8 @@ public sealed class GeneradorCuotasService(
             // ESTADO INICIAL
             // ---------------------------------------------
 
-            var estado = fechaVencimiento < hoy ? EstadoCuota.Vencida : EstadoCuota.Pendiente;
+            var estado = importe == 0m ? EstadoCuota.Pagada
+                : fechaVencimiento < hoy ? EstadoCuota.Vencida : EstadoCuota.Pendiente;
 
             // ---------------------------------------------
             // CUOTA
@@ -413,8 +421,6 @@ public sealed class GeneradorCuotasService(
              * en memoria para evitar duplicados
              * dentro de la misma ejecución.
              */
-            existentes.Add(inscripcion.Id);
-
             bebesConCuota.Add(inscripcion.BebeId);
 
             bebeIdsParaAplicarSaldo.Add(inscripcion.BebeId);
@@ -427,27 +433,8 @@ public sealed class GeneradorCuotasService(
         await transaction.CommitAsync(ct);
 
 
-        /*
-         * También se revisan todos los bebés con saldo a favor (pagos
-         * con dinero sin imputar), no solo los que recibieron una
-         * cuota nueva: si tienen alguna cuota pendiente (por ejemplo,
-         * una del mes siguiente ya generada), se les aplica. Así el
-         * saldo a favor nunca queda "olvidado".
-         */
-        var conSaldoAFavor =
-            await db.Pagos
-                .AsNoTracking()
-                .Where(x =>
-                    x.AnuladoUtc == null
-                    && x.Importe >
-                        (x.Imputaciones.Sum(i => (decimal?)i.Importe) ?? 0m))
-                .Select(x => x.BebeId)
-                .Distinct()
-                .ToListAsync(ct);
-
-        bebeIdsParaAplicarSaldo.UnionWith(conSaldoAFavor);
-    
-
+        // Solo aplicar saldos a favor a alumnos evaluados con cuota no anulada
+        // o recién generada. No tocar cuentas ajenas al período automático.
 
         // =========================================================
         // SALDOS A FAVOR
@@ -468,7 +455,7 @@ public sealed class GeneradorCuotasService(
             {
                 await pagoService.AplicarSaldosAFavorAsync(bebeId, ct);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 /*
                  * La generación de la cuota ya fue
