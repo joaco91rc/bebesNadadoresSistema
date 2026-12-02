@@ -1,27 +1,47 @@
 @using BebesNadadores.Web.Services.Finanzas
 
-<span class="fin-badge @Clase" title="@Descripcion" aria-label="@Descripcion">
-    @Texto
+<span class="fin-indicator">
+    <span class="fin-badge @Clase" title="@Descripcion" aria-label="@Descripcion">
+        @Texto
+    </span>
+    @if (MostrarRevision && Estado?.RequiereRevision == true)
+    {
+        <span class="fin-review-icon" role="img" title="Revisión histórica pendiente" aria-label="Revisión histórica pendiente">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.3 3.9 2.6 17.3A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.7L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+                <path d="M12 9v4m0 3h.01" />
+            </svg>
+        </span>
+    }
 </span>
 
 @code {
     [Parameter] public IndicadorFinancieroDto? Estado { get; set; }
+    [Parameter] public bool MostrarRevision { get; set; } = true;
 
-    private string Texto => Estado?.Tipo switch
+    private bool SinCuotaVigente => Estado is not null
+        && !Estado.TieneCuotaMesVigente
+        && (Estado.Tipo is IndicadorFinancieroTipo.AlDia or IndicadorFinancieroTipo.Revisar);
+
+    private string Texto => SinCuotaVigente ? "Sin cuota" : Estado?.Tipo switch
     {
         IndicadorFinancieroTipo.AlDia => "Al día",
+        IndicadorFinancieroTipo.PendienteEnTermino => "En término",
         IndicadorFinancieroTipo.DebeUna => "Debe 1 cuota",
-        IndicadorFinancieroTipo.DebeVarias => "Debe +1 cuota",
-        _ => "Revisar"
+        IndicadorFinancieroTipo.DebeVarias => "Debe 2+ cuotas",
+        _ => "Sin verificar"
     };
 
-    private string Clase => Estado?.Tipo switch
+    private string Clase => SinCuotaVigente ? "fin-review" : Estado?.Tipo switch
     {
         IndicadorFinancieroTipo.AlDia => "fin-ok",
+        IndicadorFinancieroTipo.PendienteEnTermino => "fin-pending",
         IndicadorFinancieroTipo.DebeUna => "fin-one",
         IndicadorFinancieroTipo.DebeVarias => "fin-many",
         _ => "fin-review"
     };
 
-    private string Descripcion => Estado?.Motivo ?? "No se pudo verificar el estado financiero.";
+    private string Descripcion => SinCuotaVigente
+        ? "No hay cuota vigente registrada para este mes. " + Estado!.Motivo
+        : Estado?.Motivo ?? "No se pudo verificar el estado financiero.";
 }

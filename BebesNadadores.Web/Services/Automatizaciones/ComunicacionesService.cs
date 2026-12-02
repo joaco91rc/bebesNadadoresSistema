@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.Mail;
 using BebesNadadores.Domain.Enums;
+using BebesNadadores.Domain.Entities;
 using BebesNadadores.Infrastructure.Persistence;
 using BebesNadadores.Web.Services.Comprobantes;
 using BebesNadadores.Web.Services.Cumpleanos;
@@ -97,12 +98,17 @@ public sealed class ComunicacionesService(
             foreach (var p in filas)
                 candidatos.Add(new(p.BebeId, p.Id.ToString("N"), "Comprobante de pago", $"Registramos tu pago de {p.Importe.ToString("C2", Cultura)} del {p.FechaUtc.ToOffset(TimeSpan.FromHours(-3)):dd/MM/yyyy} ({p.MedioPago}). Podés descargar el comprobante desde el enlace.", p.Id));
         }
-        else if (tipo == "morosos" && hoy.Day >= 16 && ahora.Hour >= 9)
+        else if (tipo == "morosos" && ahora.Hour >= 9)
         {
+            var diaVencimiento = await db.ConfiguracionesSistema.AsNoTracking()
+                .Where(x => x.Id == ConfiguracionSistema.RegistroUnicoId)
+                .Select(x => (int?)x.DiaVencimientoCuota)
+                .SingleOrDefaultAsync(ct) ?? 10;
+            if (hoy.Day <= diaVencimiento) return null;
             var ids = await activos.Where(b => b.Inscripciones.Any(i => i.Estado == EstadoInscripcion.Activa && i.FechaInicio <= hoy && (i.FechaFin == null || i.FechaFin >= hoy) && i.Turnos.Any())).Select(b => b.Id).ToListAsync(ct);
             var indicadores = await finanzas.ObtenerAsync(ids, ct);
             foreach (var (id, f) in indicadores)
-                if ((f.Tipo == IndicadorFinancieroTipo.DebeUna || f.Tipo == IndicadorFinancieroTipo.DebeVarias) && f.SaldoVencido > 0)
+                if (!f.RequiereRevision && f.CuotasVencidas > 0 && f.SaldoVencido > 0)
                     candidatos.Add(new(id, $"{id:N}/{periodo:yyyy-MM}", "Recordatorio de cuota pendiente", $"Al día de hoy figuran {f.CuotasVencidas} cuota(s) vencida(s), con saldo pendiente de {f.SaldoVencido.ToString("C2", Cultura)}. Si ya abonaste, contactanos para verificarlo."));
         }
         else if (tipo == "cumpleanos" && ahora.Hour >= 9)

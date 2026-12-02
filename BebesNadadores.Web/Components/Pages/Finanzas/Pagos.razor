@@ -271,51 +271,31 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                                 </span>
 
 
+                                @{ var estado = _estadosOperativos.GetValueOrDefault(bebe.BebeId); }
                                 <span class="family-data">
-
-                                    <strong>
-                                        @bebe.NombreCompleto
-                                    </strong>
-
+                                    <span class="family-name">
+                                        <strong title="@bebe.NombreCompleto">@bebe.NombreCompleto</strong>
+                                        @if (estado?.RequiereRevision == true)
+                                        {
+                                            <span class="family-review-icon" role="img"
+                                                  title="Revisión histórica pendiente"
+                                                  aria-label="Revisión histórica pendiente">
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <path d="M10.3 3.9 2.6 17.3A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.7L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+                                                    <path d="M12 9v4m0 3h.01" />
+                                                </svg>
+                                            </span>
+                                        }
+                                    </span>
                                     <small>
-                                        @(string.IsNullOrWhiteSpace(
-                                            bebe.ResponsablePrincipal)
+                                        @(string.IsNullOrWhiteSpace(bebe.ResponsablePrincipal)
                                             ? "Sin responsable informado"
                                             : bebe.ResponsablePrincipal)
                                     </small>
-
                                 </span>
 
-
                                 <span class="family-finance">
-
-                                    @if (bebe.Deuda > 0)
-                                    {
-                                        <strong class="debt">
-                                            @FormatearMoneda(bebe.Deuda)
-                                        </strong>
-
-                                        <small>
-                                            deuda vencida
-                                        </small>
-                                    }
-                                    else if (bebe.SaldoAFavor > 0)
-                                    {
-                                        <strong class="credit">
-                                            +@FormatearMoneda(bebe.SaldoAFavor)
-                                        </strong>
-
-                                        <small>
-                                            a favor
-                                        </small>
-                                    }
-                                    else
-                                    {
-                                        <strong class="ok">
-                                            Sin mora registrada
-                                        </strong>
-                                    }
-
+                                    <IndicadorFinancieroBadge Estado="@estado" MostrarRevision="false" />
                                 </span>
 
                             </button>
@@ -411,7 +391,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                         <div class="account-actions">
             @if (_cuenta is not null)
             {
-                if (_estadoOperativo?.Tipo == IndicadorFinancieroTipo.Revisar)
+                if (_estadoOperativo?.RequiereRevision == true)
                 {
                     <button type="button" class="secondary-action" disabled="@_confirmandoRevision" @onclick="ConfirmarRevisionOperativaAsync">Quitar marca Revisar</button>
                 }

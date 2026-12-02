@@ -167,11 +167,26 @@ public partial class Pagos : ComponentBase
     private bool _confirmandoRevision;
     private IReadOnlyDictionary<Guid, BebesNadadores.Web.Services.Finanzas.IndicadorFinancieroDto> _estadosOperativos = new Dictionary<Guid, BebesNadadores.Web.Services.Finanzas.IndicadorFinancieroDto>();
     private BebesNadadores.Web.Services.Finanzas.IndicadorFinancieroDto? _estadoOperativo;
+    private long _versionEstadosOperativos;
     private async Task CargarEstadosOperativosAsync()
     {
-        if (!_soloRevisar) return;
-        try { _estadosOperativos = await IndicadoresOperativos.ObtenerAsync(_bebes.Select(b => b.BebeId).Distinct().ToArray()); }
-        catch (Exception ex) { _soloRevisar = false; _error = Errores.Mensaje(ex); }
+        // El listado necesita el estado de todos los alumnos, no solo al filtrar por revisión.
+        var version = ++_versionEstadosOperativos;
+        var ids = _bebes.Select(b => b.BebeId).Distinct().ToArray();
+        _estadosOperativos = new Dictionary<Guid, BebesNadadores.Web.Services.Finanzas.IndicadorFinancieroDto>();
+        try
+        {
+            var estados = await IndicadoresOperativos.ObtenerAsync(ids);
+            // Una búsqueda más reciente no debe quedar pisada por una respuesta anterior.
+            if (version == _versionEstadosOperativos)
+                _estadosOperativos = estados;
+        }
+        catch (Exception ex)
+        {
+            if (version != _versionEstadosOperativos) return;
+            _soloRevisar = false;
+            _error = Errores.Mensaje(ex);
+        }
     }
     private async Task ActualizarEstadoOperativoAsync(Guid id)
     {
@@ -180,7 +195,7 @@ public partial class Pagos : ComponentBase
     }
     private async Task ConfirmarRevisionOperativaAsync()
     {
-        if (_cuenta is null || _confirmandoRevision || _estadoOperativo?.Tipo != BebesNadadores.Web.Services.Finanzas.IndicadorFinancieroTipo.Revisar) return;
+        if (_cuenta is null || _confirmandoRevision || _estadoOperativo?.RequiereRevision != true) return;
         var id = _cuenta.BebeId;
         _confirmandoRevision = true;
         try
@@ -670,7 +685,7 @@ protected sealed class MovimientoCuentaViewModel
 
    protected List<BebePagoResumenDto> BebesFiltrados =>
     _bebes
-        .Where(x => !_soloRevisar || _estadosOperativos.GetValueOrDefault(x.BebeId)?.Tipo == BebesNadadores.Web.Services.Finanzas.IndicadorFinancieroTipo.Revisar)
+        .Where(x => !_soloRevisar || _estadosOperativos.GetValueOrDefault(x.BebeId)?.RequiereRevision == true)
         .OrderByDescending(x =>
             x.Deuda > 0)
 

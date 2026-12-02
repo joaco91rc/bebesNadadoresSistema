@@ -212,7 +212,7 @@
                 .ToListAsync();
 
             var indicadores = await IndicadoresOperativos.ObtenerAsync(ids);
-            var idsConConciliacion = indicadores.Where(x => x.Value.Tipo == IndicadorFinancieroTipo.Revisar).Select(x => x.Key).ToHashSet();
+            var idsConConciliacion = indicadores.Where(x => x.Value.RequiereRevision).Select(x => x.Key).ToHashSet();
 
             // Un cobro sin imputar puede explicar parte de la deuda aparente.
             // Los anticipos de reserva de un ciclo futuro NO son saldo disponible.

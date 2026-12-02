@@ -1,19 +1,42 @@
+/* Componente compartido por Pagos, Turnera y Asistencia. */
+.fin-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    vertical-align: middle;
+    max-width: 100%;
+}
 .fin-badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: fit-content;
-    max-width: 100%;
-    padding: 5px 8px;
-    border-radius: 7px;
+    min-height: 23px;
+    padding: 3px 8px;
+    border-radius: 6px;
     border: 1px solid transparent;
     font-family: var(--bn-font-title, "Montserrat", sans-serif);
-    font-size: 10px;
-    font-weight: 750;
-    line-height: 1.15;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.2;
     white-space: nowrap;
+    flex-shrink: 0;
 }
-.fin-ok {color:#46d5a0; background:rgba(50,201,147,.10); border-color:rgba(50,201,147,.20)}
-.fin-one {color:#ff8691; background:rgba(240,83,103,.12); border-color:rgba(240,83,103,.22)}
-.fin-many {color:#c6a0ff; background:rgba(155,96,221,.13); border-color:rgba(155,96,221,.25)}
-.fin-review {color:#e8bf76; background:rgba(217,157,67,.10); border-color:rgba(217,157,67,.22)}
+.fin-review-icon {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 14px;
+    color: var(--mud-palette-text-secondary, #64748b);
+}
+/* Tema claro: tonos suaves con texto oscuro. */
+.fin-ok      { color: #14543c; background: #e0f5ec; border-color: #9ad4b8; }
+.fin-pending { color: #674600; background: #fff3c7; border-color: #d9b34c; }
+.fin-one     { color: #8e2434; background: #fce7ea; border-color: #e5a0a9; }
+.fin-many    { color: #59288e; background: #eee3fb; border-color: #c5ace7; }
+.fin-review  { color: #495969; background: #edf1f5; border-color: #c1cbd5; }
+/* Clase de tema oscuro existente en el html del proyecto. */
+html.bn-dark-theme .fin-ok      { color: #56d9ae; background: #133d35; border-color: #28765e; }
+html.bn-dark-theme .fin-pending { color: #ffda79; background: #40371e; border-color: #9d8039; }
+html.bn-dark-theme .fin-one     { color: #ff9ba9; background: #45252e; border-color: #98505e; }
+html.bn-dark-theme .fin-many    { color: #d5b4ff; background: #39244e; border-color: #8056aa; }
+html.bn-dark-theme .fin-review  { color: #a6bacb; background: #293b49; border-color: #486071; }

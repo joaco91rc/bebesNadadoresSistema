@@ -1,4 +1,5 @@
 using BebesNadadores.Domain.Enums;
+using BebesNadadores.Domain.Entities;
 using BebesNadadores.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,14 +10,19 @@ public enum IndicadorFinancieroTipo
     Revisar,
     AlDia,
     DebeUna,
-    DebeVarias
+    DebeVarias,
+    PendienteEnTermino
 }
 
 public sealed record IndicadorFinancieroDto(
     IndicadorFinancieroTipo Tipo,
     int CuotasVencidas,
     decimal SaldoVencido,
-    string Motivo);
+    string Motivo,
+    bool RequiereRevision = false)
+{
+    public bool TieneCuotaMesVigente { get; init; }
+}
 
 public sealed class RevisionFinancieraManualDto
 {
@@ -73,6 +79,11 @@ public sealed class IndicadorFinancieroService(
 
         var hoy = HoyArgentina();
         await using var db = await factory.CreateDbContextAsync(ct);
+        var periodoActual = new DateOnly(hoy.Year, hoy.Month, 1);
+        var diaVencimiento = await db.ConfiguracionesSistema.AsNoTracking()
+            .Where(x => x.Id == ConfiguracionSistema.RegistroUnicoId)
+            .Select(x => (int?)x.DiaVencimientoCuota)
+            .SingleOrDefaultAsync(ct) ?? 10;
         var snapshots = await db.ConciliacionesFinancierasBebes
             .AsNoTracking()
             .Where(x => ids.Contains(x.BebeId))
@@ -82,7 +93,7 @@ public sealed class IndicadorFinancieroService(
             FROM "RevisionesFinancierasManuales" WHERE "BebeId" = ANY({ids}) GROUP BY "BebeId"
             """).ToListAsync(ct)).ToDictionary(x => x.BebeId, x => x.FechaCorte);
         var cuotas = await db.Cuotas.AsNoTracking()
-            .Where(c => ids.Contains(c.Inscripcion.BebeId) && c.Estado != EstadoCuota.Anulada)
+            .Where(c => ids.Contains(c.Inscripcion.BebeId) && c.Estado != EstadoCuota.Anulada && c.Periodo <= periodoActual)
             .Select(c => new
             {
                 c.Inscripcion.BebeId,
@@ -102,58 +113,67 @@ public sealed class IndicadorFinancieroService(
             var hayRevision = revisiones.TryGetValue(id, out var fechaRevision) && (snapshot is null || fechaRevision >= snapshot.FechaCorte);
             porBebe.TryGetValue(id, out var filas);
             filas ??= [];
-            var vencidas = filas
-                .Where(x => x.FechaVencimiento < hoy && x.Importe - x.Pagado > 0.005m)
-                .GroupBy(x => x.Periodo)
-                .ToArray();
+            // Los importes de Cuota ya son netos de bonificaciones.
+            // No contamos períodos futuros ni duplicamos un mismo mes.
+            var pendientes = filas.Where(x => x.Importe - x.Pagado > 0.005m).ToArray();
+            var vencidas = pendientes.Where(x => x.FechaVencimiento < hoy)
+                .GroupBy(x => x.Periodo).ToArray();
             var cantidad = vencidas.Length;
             var saldo = vencidas.Sum(g => g.Sum(x => Math.Max(0m, x.Importe - x.Pagado)));
+            var pendientesActuales = pendientes.Where(x => x.Periodo == periodoActual).ToArray();
+            var periodosAdeudados = pendientes.Select(x => x.Periodo).Distinct().Count();
 
-            // La conciliación V4.8 no incorpora períodos sin evidencia. Si alguno
-            // ya era incierto al corte, nunca deducimos "Al día" de las cuotas faltantes.
-            if (snapshot is null && !hayRevision)
+            // La incertidumbre histórica no oculta un saldo real conocido.
+            // Conservamos el indicador de revisión por separado para los filtros
+            // y para no enviar recordatorios sin conciliación.
+            var requiereRevision = !hayRevision && (snapshot is null || snapshot.MesesVencidosSinConciliar > 0);
+            if (hayRevision || snapshot is not null)
             {
-                resultado[id] = new(IndicadorFinancieroTipo.Revisar, cantidad, saldo, "Sin conciliación histórica validada para este alumno.");
-                continue;
-            }
-            bool requiereRevision = !hayRevision && snapshot!.MesesVencidosSinConciliar > 0;
-            var corte = hayRevision ? fechaRevision : snapshot!.FechaCorte;
-
-            // Los meses vencidos posteriores a la última revisión siguen bajo control.
-            var periodo = new DateOnly(corte.Year, corte.Month, 1);
-            while (periodo <= new DateOnly(hoy.Year, hoy.Month, 1))
-            {
-                var vence = new DateOnly(periodo.Year, periodo.Month, Math.Min(15, DateTime.DaysInMonth(periodo.Year, periodo.Month)));
-                if (vence > corte && vence < hoy &&
-                    !filas.Any(x => x.Periodo == periodo))
+                var corte = hayRevision ? fechaRevision : snapshot!.FechaCorte;
+                var periodo = new DateOnly(corte.Year, corte.Month, 1);
+                while (periodo <= periodoActual)
                 {
-                    requiereRevision = true;
+                    var vence = new DateOnly(periodo.Year, periodo.Month,
+                        Math.Min(diaVencimiento, DateTime.DaysInMonth(periodo.Year, periodo.Month)));
+                    if (vence > corte && vence < hoy && !filas.Any(x => x.Periodo == periodo))
+                        requiereRevision = true;
+                    if (periodo == periodoActual) break;
+                    periodo = periodo.AddMonths(1);
                 }
-                periodo = periodo.AddMonths(1);
             }
 
-            if (requiereRevision)
-            {
-                resultado[id] = new(IndicadorFinancieroTipo.Revisar, cantidad, saldo,
-                    cantidad == 0
-                        ? "Existen períodos sin conciliar. Verificar la cuenta corriente."
-                        : $"Hay {cantidad} cuota(s) vencida(s) y períodos adicionales sin conciliar.");
-            }
-            else if (cantidad > 1)
+            var avisoRevision = requiereRevision ? " También existen períodos históricos sin conciliar." : "";
+            if (periodosAdeudados >= 2)
             {
                 resultado[id] = new(IndicadorFinancieroTipo.DebeVarias, cantidad, saldo,
-                    $"{cantidad} cuotas vencidas con saldo pendiente.");
+                    $"{periodosAdeudados} períodos con saldo pendiente; {cantidad} vencido(s)." + avisoRevision, requiereRevision);
             }
             else if (cantidad == 1)
             {
-                resultado[id] = new(IndicadorFinancieroTipo.DebeUna, 1, saldo,
-                    "Una cuota vencida con saldo pendiente.");
+                resultado[id] = new(IndicadorFinancieroTipo.DebeUna, cantidad, saldo,
+                    "Una cuota vencida con saldo pendiente." + avisoRevision, requiereRevision);
+            }
+            else if (pendientesActuales.Length > 0)
+            {
+                var vence = pendientesActuales.Min(x => x.FechaVencimiento);
+                resultado[id] = new(IndicadorFinancieroTipo.PendienteEnTermino, 0, 0m,
+                    $"Cuota del mes pendiente, todavía en término. Vence el {vence:dd/MM/yyyy}." + avisoRevision, requiereRevision);
+            }
+            else if (requiereRevision)
+            {
+                resultado[id] = new(IndicadorFinancieroTipo.Revisar, cantidad, saldo,
+                    "Existen períodos sin conciliar. Verificar la cuenta corriente.", true);
             }
             else
             {
                 resultado[id] = new(IndicadorFinancieroTipo.AlDia, 0, 0m,
-                    $"Sin deuda vencida documentada al {hoy:dd/MM/yyyy}.");
+                    $"Sin deuda vencida ni cuota del mes pendiente al {hoy:dd/MM/yyyy}.");
             }
+
+            resultado[id] = resultado[id] with
+            {
+                TieneCuotaMesVigente = filas.Any(x => x.Periodo == periodoActual)
+            };
         }
         return resultado;
     }

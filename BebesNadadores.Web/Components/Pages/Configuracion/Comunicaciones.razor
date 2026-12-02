@@ -51,5 +51,5 @@
         finally { _ocupado = false; }
     }
     private static string Nombre(string tipo) => tipo switch { "ausencias" => "Ausentes sin aviso", "pagos" => "Comprobantes de pago", "morosos" => "Cuotas impagas", "cumpleanos" => "Cumpleaños", "recuperos" => "Recuperos disponibles", "facturas" => "Facturas fiscales", _ => tipo };
-    private static string Detalle(string tipo) => tipo switch { "ausencias" => "Después de finalizar la clase", "pagos" => "Pagos nuevos desde la activación", "morosos" => "Desde el día 16, una vez por mes", "cumpleanos" => "Desde las 09:00 del día del cumpleaños", "recuperos" => "Un aviso por semana, desde las 10:00", "facturas" => "Comprobantes contrastados y asociados al importar. El historial fiscal se consulta en Facturas fiscales.", _ => "" };
+    private static string Detalle(string tipo) => tipo switch { "ausencias" => "Después de finalizar la clase", "pagos" => "Pagos nuevos desde la activación", "morosos" => "Desde el día posterior al vencimiento configurado, una vez por mes", "cumpleanos" => "Desde las 09:00 del día del cumpleaños", "recuperos" => "Un aviso por semana, desde las 10:00", "facturas" => "Comprobantes contrastados y asociados al importar. El historial fiscal se consulta en Facturas fiscales.", _ => "" };
 }
