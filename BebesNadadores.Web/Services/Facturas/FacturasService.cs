@@ -59,7 +59,24 @@ public sealed class IdentidadBebeFiscal
 }
 public sealed record ResponsableFiscalLegajo(Guid Id,string Nombre,string Email,string Relacion,bool Activo,bool AutorizaComunicaciones,bool Principal);
 public sealed record ContactoFiscal(Guid Id,string Nombre,string Documento,string Email);
-public sealed record FilaArca(DateOnly Fecha,string Emisor,string Receptor,string Numero,decimal Importe);
+// En ARCA el emisor puede figurar solamente en el encabezado del libro.
+public sealed record FilaArca(DateOnly Fecha,string Emisor,string Receptor,string Numero,decimal Importe,
+    int Tipo=0,int Punto=0,string Cae="");
+public sealed record VistaPreviaArca(string Comprobante,string Receptor,decimal Importe,string Alumnos,string Situacion);
+public sealed class FacturaCuentaFiscal
+{
+    public Guid FacturaId {get;set;}
+    public Guid? PagoId {get;set;}
+    public int Tipo {get;set;}
+    public int Punto {get;set;}
+    public long Numero {get;set;}
+    public DateOnly Fecha {get;set;}
+    public decimal Importe {get;set;}
+    public string Estado {get;set;}="";
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string Comprobante => $"{Tipo:000} {Punto:00000}-{Numero:00000000}";
+}
+
 public sealed record TrabajoFactura(Guid Id,string Destinatario,string Asunto,string Archivo,string PdfBase64);
 public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,IConfiguration config,ConfiguracionFiscalService configuracionFiscal)
 {
@@ -130,32 +147,105 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         if(nombre.EndsWith(".xlsx",StringComparison.OrdinalIgnoreCase))
         {
             using var libro=new XLWorkbook(new MemoryStream(bytes));
-            foreach(var r in libro.Worksheet(1).RowsUsed().Take(10001)) filas.Add(r.Cells(1,Math.Min(100,libro.Worksheet(1).LastColumnUsed()?.ColumnNumber()??1)).Select(c=>c.TryGetValue<DateTime>(out var d)&&c.DataType==XLDataType.DateTime?d.ToString("dd/MM/yyyy",Ar):c.GetFormattedString(Ar)).ToArray());
+            var hoja=libro.Worksheet(1);
+            var ult= Math.Min(100,hoja.LastColumnUsed()?.ColumnNumber()??1);
+            foreach(var r in hoja.RowsUsed().Take(10001))
+                filas.Add(r.Cells(1,ult).Select(c=>c.TryGetValue<DateTime>(out var d)&&c.DataType==XLDataType.DateTime
+                    ?d.ToString("dd/MM/yyyy",Ar):c.GetFormattedString(Ar)).ToArray());
         }
-        else
+        else if(nombre.EndsWith(".csv",StringComparison.OrdinalIgnoreCase))
         {
             var contenido=System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
             var cab=contenido.Split('\n')[0];
             using var parser=new TextFieldParser(new StringReader(contenido));
             parser.SetDelimiters(cab.Contains(';')?";":","); parser.HasFieldsEnclosedInQuotes=true;
-            while(!parser.EndOfData && filas.Count<10001) filas.Add(parser.ReadFields()??[]);
+            while(!parser.EndOfData && filas.Count<10001)filas.Add(parser.ReadFields()??[]);
         }
+        else throw new InvalidDataException("Seleccioná un Excel .xlsx o CSV de ARCA.");
+        // El XLSX oficial incluye "Mis Comprobantes Emitidos - CUIT XXXXXXXXXXX" en A1.
+        var titulo=string.Join(" ",filas.Take(3).SelectMany(x=>x.Take(2)));
+        var emisorTitulo=Regex.Match(titulo,@"(?:CUIT|CUIL)\s*[:\-]?\s*(\d{11})",RegexOptions.IgnoreCase);
+        var emisorPredeterminado=emisorTitulo.Success?emisorTitulo.Groups[1].Value:"";
         for(int h=0;h<Math.Min(15,filas.Count);h++)
         {
             var cols=filas[h].Select(Normal).ToArray();
             int Col(params string[] candidatos)=>Array.FindIndex(cols,x=>candidatos.Contains(x));
-            int fecha=Col("fecha","fechaemision"), emisor=Col("cuitemisor","cuitdelemisor"), receptor=Col("cuilreceptor","cuitreceptor","cuitcuilreceptor","nrodocreceptor","nrodocumentoreceptor","numerodocumentoreceptor","documentoreceptor"), numero=Col("nrocomprobante","numerocomprobante","comprobante","nrodecomprobante","nrocomprobantedesde","numerocomprobantedesde"), importe=Col("importe","importetotal","total");
-            if(new[]{fecha,emisor,receptor,numero,importe}.Any(x=>x<0))continue;
+            int fecha=Col("fecha","fechaemision"),emisor=Col("cuitemisor","cuitdelemisor");
+            int receptor=Col("cuilreceptor","cuitreceptor","cuitcuilreceptor","nrodocreceptor","nrodocumentoreceptor","numerodocumentoreceptor","documentoreceptor");
+            int numero=Col("nrocomprobante","numerocomprobante","comprobante","nrodecomprobante","nrocomprobantedesde","numerocomprobantedesde","numerodesde");
+            int importe=Col("importe","importetotal","total","imptotal");
+            int punto=Col("puntodeventa","ptoventa","puntoventa");
+            int tipo=Col("tipo","tipocomprobante");
+            int cae=Col("codautorizacion","codigoautorizacion","cae");
+            int hasta=Col("numerohasta","nrocomprobantehasta");
+            if(new[]{fecha,receptor,numero,importe}.Any(x=>x<0) || (emisor<0&&emisorPredeterminado.Length!=11))continue;
             var result=new List<FilaArca>();
             foreach(var r in filas.Skip(h+1).Where(r=>r.Any(x=>!string.IsNullOrWhiteSpace(x))))
             {
-                if(r.Length<=new[]{fecha,emisor,receptor,numero,importe}.Max())throw new InvalidDataException("Fila incompleta en el listado.");
-                result.Add(new(DateOnly.Parse(r[fecha],Ar),Digitos(r[emisor]),Digitos(r[receptor]),r[numero].Trim(),Importe(r[importe])));
+                int indiceMax=new[]{fecha,receptor,numero,importe,emisor,punto,tipo,cae,hasta}.Max();
+                if(r.Length<=indiceMax)throw new InvalidDataException("Fila incompleta en el listado.");
+                var doc=Digitos(r[receptor]);
+                if(doc.Length is not (7 or 8 or 11))throw new InvalidDataException("Documento receptor incorrecto en el listado.");
+                var numeroTexto=Digitos(r[numero]);
+                if(!long.TryParse(numeroTexto,out var numeroValor))throw new InvalidDataException("Número de comprobante incorrecto.");
+                if(hasta>=0 && Digitos(r[hasta])!=numeroTexto)
+                    throw new InvalidDataException("Hay una fila con rango de comprobantes; exportá el listado individualizado.");
+                int puntoValor=0,tipoValor=0;
+                if(punto>=0 && !int.TryParse(Digitos(r[punto]),out puntoValor))throw new InvalidDataException("Punto de venta incorrecto.");
+                if(tipo>=0)
+                {
+                    var m=Regex.Match(r[tipo],@"^\s*(\d+)");
+                    if(!m.Success || !int.TryParse(m.Groups[1].Value,out tipoValor))throw new InvalidDataException("Tipo de comprobante incorrecto.");
+                }
+                var emisorValor=emisor>=0?Digitos(r[emisor]):emisorPredeterminado;
+                if(emisorValor.Length!=11)throw new InvalidDataException("Falta el CUIT del emisor del listado.");
+                result.Add(new(DateOnly.Parse(r[fecha],Ar),emisorValor,doc,numeroValor.ToString(),
+                    Importe(r[importe]),tipoValor,puntoValor,cae>=0?Digitos(r[cae]):""));
             }
             return result;
         }
-        throw new InvalidDataException("No se reconocen las columnas del listado. Se necesitan Fecha, Nro comprobante, CUIT emisor, CUIL receptor e Importe.");
+        throw new InvalidDataException("No se reconoció el listado ARCA: requiere Fecha, documento receptor, número e importe total, y CUIT emisor en columna o título.");
     }
+
+    // Vista previa de solo lectura: el Excel no reemplaza los PDF fiscales ni crea pagos.
+    public async Task<List<VistaPreviaArca>> PrevisualizarListadoAsync(List<FilaArca> listado)
+    {
+        await using var db=await factory.CreateDbContextAsync();
+        var documentos=listado.Select(x=>x.Receptor).Distinct().ToArray();
+        var identidades=await db.Database.SqlQuery<IdentidadBebeFiscal>($"SELECT * FROM \"BebesIdentidadesFiscalesVigentes\" WHERE \"Documento\"=ANY({documentos})").ToListAsync();
+        var byDoc=identidades.ToLookup(x=>x.Documento);
+        var alumnos=await db.Bebes.AsNoTracking().Select(x=>new{x.Id,x.Nombre,x.Apellido}).ToListAsync();
+        var nombres=alumnos.ToDictionary(x=>x.Id,x=>x.Nombre+" "+x.Apellido);
+        return listado.Select(x=>
+        {
+            var candidatos=byDoc[x.Receptor].Select(y=>y.BebeId).Distinct().ToList();
+            var estado=candidatos.Count switch
+            {
+                0=>"Sin documento fiscal registrado",
+                1=>"Bebé identificado; falta PDF y conciliación del pago",
+                _=>"Varios bebés: conciliar pagos antes de confirmar"
+            };
+            return new VistaPreviaArca($"{x.Tipo:000} {x.Punto:00000}-{x.Numero.PadLeft(8,'0')}",x.Receptor,x.Importe,
+                string.Join(", ",candidatos.Select(id=>nombres.GetValueOrDefault(id,"Legajo "+id.ToString("N")[..8]))),estado);
+        }).ToList();
+    }
+
+    // Vínculos para mostrar el PDF fiscal junto al pago sin modificar movimientos contables.
+    public async Task<List<FacturaCuentaFiscal>> FacturasCuentaAsync(Guid bebe)
+    {
+        await using var db=await factory.CreateDbContextAsync();
+        return await db.Database.SqlQuery<FacturaCuentaFiscal>($"""
+            SELECT f."Id" AS "FacturaId",fp."PagoId" AS "PagoId",f."Tipo",f."Punto",f."Numero",
+                   f."Fecha",f."Importe",f."Estado"
+            FROM "FacturasFiscalesBebes" fb
+            JOIN "FacturasFiscales" f ON f."Id"=fb."FacturaId"
+            LEFT JOIN "FacturasFiscalesPagos" fp ON fp."FacturaId"=f."Id"
+                 AND EXISTS(SELECT 1 FROM "Pagos" p WHERE p."Id"=fp."PagoId" AND p."BebeId"={bebe})
+            WHERE fb."BebeId"={bebe}
+            ORDER BY f."Fecha" DESC,f."Numero" DESC
+            """).ToListAsync();
+    }
+
     public async Task<List<ContactoFiscal>> ContactosAsync()
     {
         await using var db=await factory.CreateDbContextAsync();
@@ -299,12 +389,10 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         ajustes ??= await configuracionFiscal.ObtenerAsync(db);
         if(!ajustes.AsociacionAutomatica)return false;
         var opciones=await CandidatosAsync(db,receptor,identidad,responsable);
-        if(opciones.Count==1)
-        {
-            await ReemplazarAlumnosAsync(db,factura,new[]{opciones[0].Id});
-            return true;
-        }
-        if(opciones.Count<2 || importe<=0 || !ajustes.ConciliarHermanos)return false;
+        if(opciones.Count==0)return false;
+        var unico=opciones.Count==1;
+        if(unico) await ReemplazarAlumnosAsync(db,factura,new[]{opciones[0].Id});
+        if(importe<=0 || (!unico && !ajustes.ConciliarHermanos))return unico;
         var ids=opciones.Select(x=>x.Id).ToArray();
         // Día de emisión y días anteriores permitidos, en Argentina; no usar la fecha UTC directamente.
         var inicio=new DateTimeOffset(fecha.ToDateTime(TimeOnly.MinValue),TimeSpan.FromHours(-3)).ToUniversalTime();
@@ -314,7 +402,35 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             .Where(p=>ids.Contains(p.BebeId) && p.AnuladoUtc==null && p.Importe>0 && p.FechaUtc>=inicio && p.FechaUtc<fin)
             .OrderBy(p=>p.Id).Select(p=>new PagoFiscalCandidato(p.Id,p.BebeId,p.Importe)).Take(19).ToListAsync();
         var coincidencia=ConciliadorFacturas.BuscarUnica(pagos,importe);
-        if(coincidencia==null)return false;
+        if(coincidencia==null)
+        {
+            // Conciliación histórica: cuando el pago fue cargado posteriormente,
+            // usar sus imputaciones COMPLETAS al período de la factura como evidencia.
+            // No alcanza con que el importe coincida: el pago entero debe estar
+            // imputado a cuotas de ese período y pertenecer a los bebés candidatos.
+            var periodo=new DateOnly(fecha.Year,fecha.Month,1);
+            var pagosDelPeriodo=await db.ImputacionesPago.AsNoTracking()
+                .Where(ip=>ip.Cuota.Periodo==periodo && ids.Contains(ip.Pago.BebeId) &&
+                    ip.Pago.AnuladoUtc==null && ip.Pago.Importe>0)
+                .Select(ip=>ip.PagoId).Distinct().Take(20).ToListAsync();
+            if(pagosDelPeriodo.Count is >0 and <=18)
+            {
+                var pagosCandidatos=await db.Pagos.AsNoTracking()
+                    .Where(p=>pagosDelPeriodo.Contains(p.Id) && p.AnuladoUtc==null)
+                    .Select(p=>new PagoFiscalCandidato(p.Id,p.BebeId,p.Importe)).ToListAsync();
+                var imputaciones=await db.ImputacionesPago.AsNoTracking()
+                    .Where(ip=>pagosDelPeriodo.Contains(ip.PagoId))
+                    .Select(ip=>new {ip.PagoId,ip.Importe,ip.Cuota.Periodo}).ToListAsync();
+                var completos=pagosCandidatos.Where(p=>
+                {
+                    var filas=imputaciones.Where(i=>i.PagoId==p.Id).ToList();
+                    return filas.Count>0 && filas.All(i=>i.Periodo==periodo) &&
+                           filas.Sum(i=>i.Importe)==p.Importe;
+                }).ToList();
+                coincidencia=ConciliadorFacturas.BuscarUnica(completos,importe);
+            }
+        }
+        if(coincidencia==null)return unico;
         var pagosIds=coincidencia.Select(p=>p.Id).ToArray();
         // No usar una segunda factura para el mismo pago; no eliminar pagos ya usados
         // de la búsqueda porque convertiría una ambigüedad en una falsa coincidencia.
@@ -322,7 +438,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos"
             WHERE "PagoId"=ANY({pagosIds}) AND "FacturaId"<>{factura}
             """).ToListAsync();
-        if(usados.Count>0)return false;
+        if(usados.Count>0)return unico;
         await ReemplazarAlumnosAsync(db,factura,coincidencia.Select(p=>p.BebeId));
         foreach(var pago in coincidencia)
             await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -338,7 +454,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM \"FacturasFiscalesPagos\" WHERE \"FacturaId\"={factura}");
             await ReemplazarAlumnosAsync(db,factura,Array.Empty<Guid>());
-            return false;
+            return unico;
         }
         return true;
     }
@@ -366,6 +482,9 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         var evidencia=await db.Database.SqlQuery<Guid>($"""
             SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos" WHERE "FacturaId"={f.Id}
             """).ToListAsync();
+        // No enviar una factura solo por identificar al bebé: exigimos
+        // conciliación fiscal con uno o más pagos reales y vigentes.
+        if(evidencia.Count==0)return false;
         if(evidencia.Count>0)
         {
             var pagos=await db.Pagos.AsNoTracking().Where(p=>evidencia.Contains(p.Id) && p.AnuladoUtc==null)
@@ -418,7 +537,10 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         var contrastada=false;
         if(listado!=null)
         {
-            var coincidencias=listado.Where(x=>x.Emisor==d.Emisor && x.Receptor==d.Receptor && x.Fecha==d.Fecha && x.Importe==d.Importe && (long.TryParse(x.Numero,out var n)&&n==d.Numero || Digitos(x.Numero)==$"{d.Punto:00000}{d.Numero:00000000}")).ToList();
+            var coincidencias=listado.Where(x=>x.Emisor==d.Emisor && x.Receptor==d.Receptor && x.Fecha==d.Fecha && x.Importe==d.Importe &&
+                (x.Tipo==0 || x.Tipo==d.Tipo) && (x.Punto==0 || x.Punto==d.Punto) &&
+                (x.Cae.Length==0 || x.Cae==d.Cae) &&
+                (long.TryParse(x.Numero,out var n)&&n==d.Numero || Digitos(x.Numero)==$"{d.Punto:00000}{d.Numero:00000000}")).ToList();
             if(coincidencias.Count!=1)throw new InvalidDataException("El PDF no tiene una coincidencia única en el listado ARCA.");
             contrastada=true;
         }
@@ -451,7 +573,53 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         }
         await tx.CommitAsync();
         var hashes=await db.Database.SqlQuery<string>($"SELECT \"Hash\" AS \"Value\" FROM \"FacturasFiscales\" WHERE \"Emisor\"={d.Emisor} AND \"Tipo\"={d.Tipo} AND \"Punto\"={d.Punto} AND \"Numero\"={d.Numero}").ToListAsync();
-        return hashes.Count==1&&hashes[0]==hash?"Ya importada (mismo archivo)":"Comprobante ya existente con PDF diferente: revisar. No se reemplazó.";
+        if(hashes.Count==1 && hashes[0]==hash)
+        {
+            // Permite reintentar la conciliación de una factura ya importada
+            // sin duplicar el PDF, el comprobante ni pagos y sin enviar correos.
+            var existentes=await db.Database.SqlQuery<Guid>($"""
+                SELECT "Id" AS "Value" FROM "FacturasFiscales"
+                WHERE "Emisor"={d.Emisor} AND "Tipo"={d.Tipo} AND "Punto"={d.Punto} AND "Numero"={d.Numero}
+                """).ToListAsync();
+            if(existentes.Count==1)
+            {
+                var f=await LeerFacturaAsync(db,existentes[0]);
+                var vinculados=await db.Database.SqlQuery<Guid>($"""
+                    SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos" WHERE "FacturaId"={existentes[0]}
+                    """).ToListAsync();
+                if(f!=null && f.Estado=="Pendiente" && vinculados.Count==0 && f.Vinculada)
+                {
+                    await using var txReintento=await db.Database.BeginTransactionAsync();
+                    await AsociarAutomaticamenteAsync(db,f.Id,f.Receptor,f.IdentidadBebeId,
+                        f.ResponsableId,f.Fecha,f.Importe,ajustes);
+                    await txReintento.CommitAsync();
+                    var actualizados=await db.Database.SqlQuery<Guid>($"""
+                        SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos" WHERE "FacturaId"={f.Id}
+                        """).ToListAsync();
+                    if(actualizados.Count>0)return "Ya importada: conciliación con pago completada (sin enviar correo)";
+                }
+            }
+            // No reencolar por una importación repetida: el envío es una acción
+            // independiente de la carga del PDF y el Excel. Esto evita que
+            // reprocesar el mismo lote mande otra vez facturas ya enviadas.
+            if(existentes.Count==1)
+            {
+                var estadoActual=await db.Database.SqlQuery<string>($"""
+                    SELECT "Estado" AS "Value" FROM "FacturasFiscales"
+                    WHERE "Id"={existentes[0]}
+                    """).SingleAsync();
+                return estadoActual switch
+                {
+                    "Enviado" => "Ya importada y enviada anteriormente. No se envió otro correo.",
+                    "EnCola" => "Ya importada y en cola de envío. No se agregó otra vez.",
+                    "EnProceso" => "Ya importada; envío en proceso o pendiente de confirmar. Revisar antes de reintentar.",
+                    "Error" => "Ya importada; el último envío falló. Requiere revisión antes de reintentar.",
+                    _ => "Ya importada (mismo archivo). No se generó otro envío."
+                };
+            }
+            return "Ya importada (mismo archivo). No se generó otro envío.";
+        }
+        return "Comprobante ya existente con PDF diferente: revisar. No se reemplazó.";
     }
     private const string ColumnasFactura="""
         SELECT "Id","Emisor","Tipo","Punto","Numero","Receptor","Fecha","Importe","Cae","Estado","ResponsableId","Destinatario","ResponsableNombre","EnviadoUtc","Contrastada","IdentidadBebeId","BebeId" FROM "FacturasFiscales"
@@ -561,7 +729,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         if(!await EnviosHabilitadosAsync(db))return false;
         var f=await LeerFacturaAsync(db,id,true);
         if(f==null || f.Estado!="Pendiente" || !await DestinoVigenteAsync(db,f))return false;
-        return (await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='EnCola',\"Destinatario\"={f.Destinatario},\"ResponsableNombre\"={f.ResponsableNombre} WHERE \"Id\"={id} AND \"Estado\"='Pendiente' AND \"ResponsableId\" IS NOT DISTINCT FROM {f.ResponsableId} AND \"IdentidadBebeId\" IS NOT DISTINCT FROM {f.IdentidadBebeId} AND EXISTS (SELECT 1 FROM \"FacturasFiscalesBebes\" WHERE \"FacturaId\"={id}) AND EXISTS (SELECT 1 FROM \"ConfiguracionComunicaciones\" WHERE \"Tipo\"='facturas' AND \"Habilitada\")"))==1;
+        return (await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='EnCola',\"Destinatario\"={f.Destinatario},\"ResponsableNombre\"={f.ResponsableNombre} WHERE \"Id\"={id} AND \"Estado\"='Pendiente' AND \"ResponsableId\" IS NOT DISTINCT FROM {f.ResponsableId} AND \"IdentidadBebeId\" IS NOT DISTINCT FROM {f.IdentidadBebeId} AND EXISTS (SELECT 1 FROM \"FacturasFiscalesBebes\" WHERE \"FacturaId\"={id}) AND EXISTS (SELECT 1 FROM \"FacturasFiscalesPagos\" WHERE \"FacturaId\"={id}) AND EXISTS (SELECT 1 FROM \"ConfiguracionComunicaciones\" WHERE \"Tipo\"='facturas' AND \"Habilitada\")"))==1;
     }
     public async Task<byte[]?> PdfAsync(Guid id)
     {

@@ -37,6 +37,18 @@
                     <div><strong>@listadoNombre</strong><small>@listado.Count filas leídas</small></div>
                 </div>
                 <button class="fiscal-clear-button" disabled="@ocupado" @onclick="QuitarListado">Quitar listado</button>
+                <div class="fiscal-banner">Vista previa: @prevision.Count comprobantes examinados. El Excel por sí solo no guarda facturas ni genera nuevos pagos; necesitás adjuntar los PDF correspondientes.</div>
+                @if (prevision.Count > 0)
+                {
+                    <details><summary>Ver identificación preliminar de receptores</summary>
+                        <div class="fiscal-table"><table><thead><tr><th>Factura</th><th>Documento</th><th>Importe</th><th>Alumno(s)</th><th>Resultado preliminar</th></tr></thead><tbody>
+                        @foreach(var item in prevision.Take(100))
+                        {
+                            <tr><td>@item.Comprobante</td><td>@item.Receptor</td><td>@item.Importe.ToString("C2",System.Globalization.CultureInfo.GetCultureInfo("es-AR"))</td><td>@item.Alumnos</td><td>@item.Situacion</td></tr>
+                        }
+                        </tbody></table></div>
+                    </details>
+                }
             }
             else
             {
@@ -255,6 +267,7 @@
     private List<FacturaFila> filas = [];
     private List<ContactoFiscal> contactos = [];
     private List<FilaArca>? listado;
+    private List<VistaPreviaArca> prevision = [];
     private string? listadoNombre;
     private int cantidadPdf;
     private List<string> detalles = [];
@@ -309,14 +322,16 @@ Servicio.ContactosAsync(); seleccion.RemoveWhere(id => !filas.Any(f => f.Id == i
         catch { mensaje = "No se pudo cargar Facturas fiscales. Verificá que se haya aplicado el SQL."; }
         finally { ocupado = false; }
     }
-    private void QuitarListado() { listado = null; listadoNombre = null; mensaje = "Listado quitado."; }
+    private void QuitarListado() { listado = null; listadoNombre = null; prevision = []; mensaje = "Listado quitado."; }
     private async Task CargarListado(InputFileChangeEventArgs e)
     {
-        ocupado = true; listado = null; listadoNombre = null; try
+        ocupado = true; listado = null; listadoNombre = null; prevision = []; try
         {
             using var
 ms = new MemoryStream(); await
-e.File.OpenReadStream(10 * 1024 * 1024).CopyToAsync(ms); listado = FacturasService.LeerListado(ms.ToArray(), e.File.Name); listadoNombre = e.File.Name; mensaje = "Listado cargado.";
+e.File.OpenReadStream(10 * 1024 * 1024).CopyToAsync(ms); listado = FacturasService.LeerListado(ms.ToArray(), e.File.Name); listadoNombre = e.File.Name;
+            prevision = await Servicio.PrevisualizarListadoAsync(listado);
+            mensaje = $"Listado ARCA leído: {listado.Count} comprobantes. La vista previa NO registra facturas ni envía correos.";
         }
         catch (Exception ex) { mensaje = ex.Message; }
         finally { ocupado = false; }

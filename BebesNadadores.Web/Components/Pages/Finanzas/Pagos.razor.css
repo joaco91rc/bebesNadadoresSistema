@@ -9578,3 +9578,69 @@
 }
 .family-finance ::deep .fin-indicator { width: 100%; }
 .family-finance ::deep .fin-badge { width: 100%; font-size: 10px; padding-inline: 5px; }
+
+/* Botonera compacta: factura ARCA, ficha, comprobante y compartir.
+   Mantiene cada acción en una sola fila flexible, sin superposiciones. */
+.payments-page .payment-item .payment-receipt-actions.payment-icon-actions {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    margin: 6px 0 0;
+}
+
+.payments-page .payment-item .payment-receipt-actions.payment-icon-actions .payment-icon-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+    min-height: 42px;
+    padding: 0;
+    border: 1px solid rgba(40, 175, 226, .38);
+    border-radius: 11px;
+    background: rgba(40, 175, 226, .10);
+    color: var(--mud-palette-text-primary);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background .15s ease, border-color .15s ease, transform .15s ease;
+}
+
+.payments-page .payment-item .payment-receipt-actions.payment-icon-actions .payment-icon-action--invoice {
+    color: #42c4e9;
+    background: rgba(24, 166, 212, .16);
+}
+
+.payments-page .payment-item .payment-receipt-actions.payment-icon-actions .payment-icon-action:hover,
+.payments-page .payment-item .payment-receipt-actions.payment-icon-actions .payment-icon-action:focus-visible {
+    background: rgba(40, 175, 226, .25);
+    border-color: #28afe2;
+    transform: translateY(-1px);
+}
+
+.payments-page .payment-item .payment-receipt-actions.payment-icon-actions .payment-icon-action:focus-visible {
+    outline: 2px solid #31b6e4;
+    outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+    .payments-page .payment-item .payment-receipt-actions.payment-icon-actions {
+        justify-content: flex-start;
+        gap: 7px;
+    }
+    .payments-page .payment-item .payment-receipt-actions.payment-icon-actions .payment-icon-action {
+        flex-basis: 40px;
+        width: 40px;
+        min-width: 40px;
+        height: 40px;
+        min-height: 40px;
+    }
+}

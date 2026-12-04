@@ -19,6 +19,11 @@ namespace BebesNadadores.Web.Components.Pages.Finanzas;
 
 public partial class Pagos : ComponentBase
 {
+    [Inject] private BebesNadadores.Web.Services.Facturas.FacturasService ServicioFacturas {get;set;} = default!;
+    private List<BebesNadadores.Web.Services.Facturas.FacturaCuentaFiscal> _facturasFiscales = [];
+    private IEnumerable<BebesNadadores.Web.Services.Facturas.FacturaCuentaFiscal> FacturasPago(Guid pagoId)
+        => _facturasFiscales.Where(x=>x.PagoId==pagoId);
+
     [Inject] private IGeneradorCuotasService GeneradorCuotas { get; set; } = default!;
     [Inject] private IBonificacionCuotaService Bonificaciones { get; set; } = default!;
 
@@ -865,6 +870,9 @@ protected sealed class MovimientoCuentaViewModel
                 await PagoService
                     .ObtenerCuentaCorrienteAsync(
                         bebeId);
+            // Los problemas de consulta fiscal no deben impedir abrir la cuenta corriente.
+            try { _facturasFiscales = await ServicioFacturas.FacturasCuentaAsync(bebeId); }
+            catch { _facturasFiscales = []; }
 
 
             if (_cuenta is null)
