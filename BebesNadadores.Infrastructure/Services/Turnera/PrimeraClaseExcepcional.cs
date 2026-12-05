@@ -46,7 +46,7 @@ public static class PrimeraClaseExcepcional
         return fechas;
     }
 
-    public static async Task<HashSet<Guid>> ObtenerInscripcionesConReservaAnteriorAsync(
+    public static async Task<HashSet<Guid>> ObtenerInscripcionesConInicioAnteriorAsync(
         AppDbContext db, IEnumerable<Guid> inscripcionesIds, DateOnly fechaSesion,
         CancellationToken ct = default)
     {
@@ -58,7 +58,22 @@ public static class PrimeraClaseExcepcional
                 && x.Estado == EstadoReservaSesion.Activa
                 && x.SesionClase.Fecha < fechaSesion)
             .Select(x => x.InscripcionId).Distinct().ToListAsync(ct);
-        return anteriores.ToHashSet();
+        // Un cambio administrativo de inscripción conserva el ingreso previo.
+        // CambiarInscripcion cierra la inscripción anterior el día anterior al
+        // inicio de la nueva. No usar la fecha nueva como un nuevo ingreso.
+        // No se consideran inscripciones canceladas ni períodos con interrupción.
+        var continuadas = await db.Inscripciones.AsNoTracking()
+            .Where(actual => ids.Contains(actual.Id)
+                && db.Inscripciones.Any(anterior =>
+                    anterior.BebeId == actual.BebeId
+                    && anterior.Id != actual.Id
+                    && anterior.Estado == EstadoInscripcion.Finalizada
+                    && anterior.FechaInicio < actual.FechaInicio
+                    && anterior.FechaFin == actual.FechaInicio.AddDays(-1)))
+            .Select(actual => actual.Id)
+            .ToListAsync(ct);
+
+        return anteriores.Concat(continuadas).ToHashSet();
     }
 
     public static bool TodaviaNoComenzo(

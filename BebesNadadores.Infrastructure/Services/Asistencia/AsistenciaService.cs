@@ -92,7 +92,7 @@ public sealed class AsistenciaService(
         var primerasExcepcionales = await PrimeraClaseExcepcional.ObtenerFechasAsync(
             db, relaciones.Select(x => x.InscripcionId), sesion.Fecha, ct, bloquearPendientesSinFecha: true);
 
-        var primerasAnteriores = await PrimeraClaseExcepcional.ObtenerInscripcionesConReservaAnteriorAsync(
+        var primerasAnteriores = await PrimeraClaseExcepcional.ObtenerInscripcionesConInicioAnteriorAsync(
             db, inscripcionesIds, sesion.Fecha, ct);
 
         var esperados =
@@ -1062,7 +1062,7 @@ var configuracion =
             var dias = await db.InscripcionesTurnos.AsNoTracking()
                 .Where(t => t.InscripcionId == regular.InscripcionId)
                 .Select(t => (int)t.Turno.DiaSemana).ToListAsync(ct);
-            var anteriores = await PrimeraClaseExcepcional.ObtenerInscripcionesConReservaAnteriorAsync(db, new[] { regular.InscripcionId }, sesion.Fecha, ct);
+            var anteriores = await PrimeraClaseExcepcional.ObtenerInscripcionesConInicioAnteriorAsync(db, new[] { regular.InscripcionId }, sesion.Fecha, ct);
             var esPrimera = !anteriores.Contains(regular.InscripcionId)
                 && EsPrimeraClaseEnHorarioFijo(regular.Inscripcion.FechaInicio, dias, sesion.Fecha);
             return new AlumnoEsperado(

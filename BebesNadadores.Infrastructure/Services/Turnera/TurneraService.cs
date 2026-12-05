@@ -1378,7 +1378,7 @@ public sealed class TurneraService(
         var primerasExcepcionales = await PrimeraClaseExcepcional.ObtenerFechasAsync(
             db, inscripciones.Select(x => x.InscripcionId), sesion.Fecha, ct, bloquearPendientesSinFecha: true);
 
-        var primerasAnteriores = await PrimeraClaseExcepcional.ObtenerInscripcionesConReservaAnteriorAsync(
+        var primerasAnteriores = await PrimeraClaseExcepcional.ObtenerInscripcionesConInicioAnteriorAsync(
             db, inscripcionIds, sesion.Fecha, ct);
 
         var reservasIniciales = await db
