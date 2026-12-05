@@ -53,7 +53,7 @@ public sealed class CuentaBancariaService(
                     x.Titular,
                     x.Moneda,
                     x.SaldoInicial,
-                    x.Activa))
+                    x.Activa) { LimiteTransferenciasMensual = x.LimiteTransferenciasMensual })
             .ToListAsync(ct);
     }
 
@@ -84,7 +84,7 @@ public sealed class CuentaBancariaService(
                     x.Titular,
                     x.Moneda,
                     x.SaldoInicial,
-                    x.Activa))
+                    x.Activa) { LimiteTransferenciasMensual = x.LimiteTransferenciasMensual })
             .FirstOrDefaultAsync(ct);
     }
 
@@ -151,6 +151,7 @@ public sealed class CuentaBancariaService(
                 SaldoInicial =
                     dto.SaldoInicial,
 
+                LimiteTransferenciasMensual = dto.LimiteTransferenciasMensual,
                 Activa =
                     dto.Activa
             };
@@ -237,6 +238,7 @@ public sealed class CuentaBancariaService(
         cuenta.SaldoInicial =
             dto.SaldoInicial;
 
+        cuenta.LimiteTransferenciasMensual = dto.LimiteTransferenciasMensual;
         cuenta.Activa =
             dto.Activa;
 
@@ -276,6 +278,7 @@ public sealed class CuentaBancariaService(
     private static void Validar(
         GuardarCuentaBancariaDto dto)
     {
+        if (dto.LimiteTransferenciasMensual <= 0) throw new InvalidOperationException("El límite debe ser mayor a cero.");
         if (dto.BancoId ==
             Guid.Empty)
         {

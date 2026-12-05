@@ -26,6 +26,8 @@ public sealed class GuardarCuentaBancariaDto
 
     public decimal SaldoInicial { get; set; }
 
+    public int LimiteTransferenciasMensual { get; set; } = 45;
+
     public bool Activa { get; set; }
         = true;
 }

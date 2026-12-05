@@ -9644,3 +9644,30 @@
         min-height: 40px;
     }
 }
+
+
+.transfer-check-card {
+    display:flex;
+    justify-content:space-between;
+    gap:12px;
+    align-items:flex-start;
+    flex-wrap:wrap;
+    margin: 0 0 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(48,184,239,.20);
+    background: rgba(48,184,239,.08);
+}
+.transfer-check-card p { margin:4px 0 0; color: var(--mud-palette-text-secondary, #91a7b5); }
+.transfer-check-link {
+    min-height: 34px;
+    padding: 0 12px;
+    border-radius: 9px;
+    display:inline-flex;
+    align-items:center;
+    text-decoration:none;
+    color:#62c8ee;
+    border:1px solid rgba(48,184,239,.18);
+    background: rgba(48,184,239,.06);
+    font-weight:700;
+}

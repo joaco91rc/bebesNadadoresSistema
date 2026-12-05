@@ -172,6 +172,7 @@ namespace BebesNadadores.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("BebesNadadores.Domain.Entities.Bebe", b =>
                 {
+                    b.Property<Guid?>("CuentaTransferenciaId").HasColumnType("uuid");
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
@@ -241,6 +242,7 @@ namespace BebesNadadores.Infrastructure.Persistence.Migrations
                     b.HasIndex("Dni")
                         .IsUnique();
 
+                    b.HasIndex("CuentaTransferenciaId");
                     b.HasIndex("NivelActualId");
 
                     b.HasIndex("Estado", "Apellido", "Nombre");
@@ -568,6 +570,7 @@ namespace BebesNadadores.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("BebesNadadores.Domain.Entities.CuentaBancaria", b =>
                 {
+                    b.Property<int>("LimiteTransferenciasMensual").HasColumnType("integer");
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
@@ -1019,6 +1022,11 @@ namespace BebesNadadores.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("BebesNadadores.Domain.Entities.Inscripcion", b =>
                 {
+                    b.Property<int>("BecaPorcentaje").HasColumnType("integer");
+                    b.Property<DateOnly?>("BecaDesde").HasColumnType("date");
+                    b.Property<DateOnly?>("BecaHasta").HasColumnType("date");
+                    b.Property<string>("BecaMotivo").HasColumnType("text");
+                    b.Property<bool>("BecaActiva").HasColumnType("boolean");
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
@@ -2591,6 +2599,11 @@ namespace BebesNadadores.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("BebesNadadores.Domain.Entities.Bebe", b =>
                 {
+                    b.HasOne("BebesNadadores.Domain.Entities.CuentaBancaria", null)
+                        .WithMany()
+                        .HasForeignKey("CuentaTransferenciaId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("BebesNadadores.Domain.Entities.Nivel", "NivelActual")
                         .WithMany()
                         .HasForeignKey("NivelActualId")

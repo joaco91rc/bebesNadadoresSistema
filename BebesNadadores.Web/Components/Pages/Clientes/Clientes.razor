@@ -647,17 +647,17 @@
                     </div>
                     <div class="baby-card-footer">
 
-                        <button type="button" class="profile-button" @onclick="() => AbrirFicha(bebe.Id)">
+                        <button type="button" class="profile-button" title="Ver ficha" aria-label="Ver ficha" @onclick="() => AbrirFicha(bebe.Id)">
 
                             <MudIcon Icon="@Icons.Material.Filled.Description" Size="Size.Small" />
 
-                            Ver ficha
+                            <span class="card-action-label">Ficha</span>
 
                         </button>
 
 
-                        <AuthorizeView Policy="@PoliticasSistema.GestionCaja"><Authorized><a class="profile-button" href="@($"/pagos?bebe={bebe.Id}")">Pagos</a></Authorized></AuthorizeView>
-                        <a class="profile-button" href="@($"/clientes/{bebe.Id}?tab=asistencia")">Asistencia</a>
+                        <AuthorizeView Policy="@PoliticasSistema.GestionCaja"><Authorized><a class="profile-button" title="Pagos" aria-label="Pagos" href="@($"/pagos?bebe={bebe.Id}")"><MudIcon Icon="@Icons.Material.Filled.CreditCard" Size="Size.Small" /><span class="card-action-label">Pagos</span></a></Authorized></AuthorizeView>
+                        <a class="profile-button" title="Asistencia" aria-label="Asistencia" href="@($"/clientes/{bebe.Id}?tab=asistencia")"><MudIcon Icon="@Icons.Material.Filled.EventAvailable" Size="Size.Small" /><span class="card-action-label">Asistencia</span></a>
                         @if (!_puedeGestionar)
                         {
                             @* Solo lectura: sin acciones de alta / baja. *@
@@ -665,26 +665,26 @@
                         else if (bebe.Estado ==
                             EstadoBebe.Activo)
                         {
-                            <button type="button" class="toggle-status disable" @onclick="() => AbrirBajaAsync(bebe)">
+                            <button type="button" class="toggle-status disable" title="Eliminar / desactivar" aria-label="Eliminar o desactivar" @onclick="() => AbrirBajaAsync(bebe)">
 
                                 <MudIcon Icon="@Icons.Material.Filled.PersonOff" Size="Size.Small" />
 
-                                Eliminar / dar de baja
+                                <span class="card-action-label">Eliminar / desactivar</span>
 
                             </button>
                         }
                         else
                         {
-                            <button type="button" class="toggle-status enable" @onclick="() => ReactivarAsync(bebe)">
+                            <button type="button" class="toggle-status enable" title="Reactivar" aria-label="Reactivar" @onclick="() => ReactivarAsync(bebe)">
 
                                 <MudIcon Icon="@Icons.Material.Filled.Restore" Size="Size.Small" />
 
-                                Reactivar
+                                <span class="card-action-label">Reactivar</span>
 
                             </button>
-                            <button type="button" class="toggle-status disable" @onclick="() => AbrirBajaAsync(bebe)">
+                            <button type="button" class="toggle-status disable" title="Eliminar" aria-label="Eliminar" @onclick="() => AbrirBajaAsync(bebe)">
                                 <MudIcon Icon="@Icons.Material.Filled.Delete" Size="Size.Small" />
-                                Eliminar
+                                <span class="card-action-label">Eliminar</span>
                             </button>
                         }
 
@@ -728,7 +728,7 @@
                     </span>
 
                     <h2>
-                        @(!_evaluacionBajaLista ? "Eliminar o dar de baja" : _motivoConservarHistorial is null ? "Eliminar bebé definitivamente" : "Dar de baja")
+                        @(!_evaluacionBajaLista ? "Eliminar o desactivar" : _motivoConservarHistorial is null ? "Eliminar bebé definitivamente" : "Desactivar")
                     </h2>
 
                 </div>

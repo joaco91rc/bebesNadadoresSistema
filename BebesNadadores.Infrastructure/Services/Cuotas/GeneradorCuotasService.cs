@@ -90,7 +90,7 @@ public sealed class GeneradorCuotasService(
                     errores.Add($"{periodo:MM/yyyy}: falta tarifa vigente para {inscripcion.Bebe.Apellido}, {inscripcion.Bebe.Nombre} (plan {inscripcion.Plan.Nombre}).");
                     continue;
                 }
-                var importe = ReglasCuota.CalcularImporteMensual(tarifa.PrecioMensual, inscripcion.TipoDescuento, inscripcion.ValorDescuento);
+                var importe = inscripcion.AplicarBeca(ReglasCuota.CalcularImporteMensual(tarifa.PrecioMensual, inscripcion.TipoDescuento, inscripcion.ValorDescuento), periodo);
                 var vence = new DateOnly(periodo.Year, periodo.Month, Math.Min(config.DiaVencimientoCuota, DateTime.DaysInMonth(periodo.Year, periodo.Month)));
                 db.Cuotas.Add(new Cuota { Id = Guid.NewGuid(), InscripcionId = inscripcion.Id, Periodo = periodo,
                     FechaVencimiento = vence, Importe = importe, Estado = importe == 0m ? EstadoCuota.Pagada :
@@ -158,8 +158,8 @@ public sealed class GeneradorCuotasService(
                 && (!x.VigenciaHasta.HasValue || x.VigenciaHasta.Value >= periodo))
             .OrderByDescending(x => x.VigenciaDesde).FirstOrDefaultAsync(ct)
             ?? throw new InvalidOperationException("No hay una tarifa vigente para el plan en ese período.");
-        var importe = ReglasCuota.CalcularImporteMensual(
-            tarifa.PrecioMensual, inscripcion.TipoDescuento, inscripcion.ValorDescuento);
+        var importe = inscripcion.AplicarBeca(ReglasCuota.CalcularImporteMensual(
+            tarifa.PrecioMensual, inscripcion.TipoDescuento, inscripcion.ValorDescuento), periodo);
         var vence = new DateOnly(periodo.Year, periodo.Month, Math.Min(config.DiaVencimientoCuota, DateTime.DaysInMonth(periodo.Year, periodo.Month)));
         var cuota = new Cuota
         {
@@ -380,11 +380,11 @@ public sealed class GeneradorCuotasService(
             // IMPORTE
             // ---------------------------------------------
 
-            var importe = CalcularImporte(
+            var importe = inscripcion.AplicarBeca(CalcularImporte(
                 tarifa.PrecioMensual,
                 inscripcion.TipoDescuento,
                 inscripcion.ValorDescuento
-            );
+            ), periodo);
 
             // ---------------------------------------------
             // ESTADO INICIAL

@@ -242,11 +242,13 @@
 
 .hero-actions {
     display: flex;
-
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 7px;
 }
 
 
+.hero-action-button,
 .whatsapp-button,
 .secondary-action {
     min-height: 38px;
@@ -271,16 +273,28 @@ text-decoration: none;
 }
 
 
+
+.hero-action-button {
+    color: #5fcaf4;
+    text-decoration: none;
+    border: 1px solid rgba(64, 181, 229, .22);
+    background: rgba(49, 162, 212, .07);
+}
+
+.hero-action-button.success,
 .whatsapp-button {
     color: #59d69d;
-text-decoration: none;
-    border:
-        1px solid
-        rgba(78, 210, 153, .19);
-
-    background:
-        rgba(78, 210, 153, .05);
+    text-decoration: none;
+    border: 1px solid rgba(78, 210, 153, .19);
+    background: rgba(78, 210, 153, .05);
 }
+
+.hero-action-button.danger {
+    color: #ff8f97;
+    border: 1px solid rgba(255, 112, 125, .26);
+    background: rgba(255, 112, 125, .08);
+}
+
 
 /* ============================================================
    GESTIONAR INSCRIPCIÓN
@@ -2568,3 +2582,25 @@ text-decoration: none;
 }
 .first-class-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .6rem; }
 .initial-class-tile .manage-enrollment-button { align-self: flex-start; margin-top: .5rem; }
+
+/* Legajo: jerarquía visual y consistencia con el sistema, también en tema claro. */
+.legajo-page { font-family:var(--bn-font-title,system-ui,sans-serif); }
+.profile-hero { border-radius:18px; padding:20px; background:linear-gradient(115deg,color-mix(in srgb,var(--mud-palette-surface) 91%,var(--mud-palette-primary) 9%),var(--mud-palette-surface) 72%); }
+.hero-top { flex-wrap:wrap; gap:12px; }
+.hero-actions { max-width:100%; }
+.hero-meta { align-items:center; gap:8px; }
+.hero-meta > span { border:1px solid var(--mud-palette-divider); background:color-mix(in srgb,var(--mud-palette-surface) 95%,var(--mud-palette-primary) 5%); border-radius:8px; padding:5px 8px; font-size:12px; }
+.hero-meta .hero-birth strong { color:var(--mud-palette-text-primary); font-weight:800; }
+.profile-tabs { border-radius:13px; }
+.profile-tab.active { box-shadow:inset 0 -2px 0 var(--mud-palette-primary),inset 0 0 0 1px color-mix(in srgb,var(--mud-palette-primary) 14%,transparent); }
+.tab-section,.content-card,.summary-kpi { box-shadow:0 4px 20px #061b2b0a; }
+.tab-heading { align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--mud-palette-divider); padding-bottom:15px; }
+.subscription-card { border-radius:13px; }
+.profile-deactivate { border-color:color-mix(in srgb,#ef8992 35%,var(--mud-palette-divider)); }
+.profile-deactivate h3 { margin:0 0 4px; font-size:18px; }
+.profile-deactivate p { font-size:13px; color:var(--mud-palette-text-secondary); margin:0 0 12px; }
+.profile-deactivate-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:12px; }
+.profile-deactivate-fields label { display:block; font-size:12px; font-weight:700; color:var(--mud-palette-text-secondary); margin-bottom:6px; }
+.profile-deactivate textarea { width:100%; min-height:42px; border:1px solid var(--mud-palette-divider); border-radius:9px; padding:9px; background:var(--mud-palette-background); color:var(--mud-palette-text-primary); font:inherit; }
+.profile-deactivate-actions { display:flex; justify-content:flex-end; gap:8px; margin:12px 0 0; }
+@media(max-width:650px) { .profile-deactivate-fields { grid-template-columns:1fr; } .hero-actions { justify-content:flex-start; } .profile-hero { padding:15px; } }

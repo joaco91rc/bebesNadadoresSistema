@@ -16,7 +16,6 @@
 
 
 <div class="banking-page">
-
     @* =========================================================
        HEADER
        ========================================================= *@
@@ -80,6 +79,23 @@
 
         </div>
 
+    </section>
+
+    <section class="bank-tools-strip">
+        <a class="tool-card" href="/bancos/distribucion">
+            <MudIcon Icon="@Icons.Material.Filled.AccountTree" Size="Size.Medium" />
+            <div>
+                <strong>Distribución de alias</strong>
+                <span>Ver qué bebés tienen asignada cada cuenta y reasignarlos en lote.</span>
+            </div>
+        </a>
+        <a class="tool-card" href="/pagos">
+            <MudIcon Icon="@Icons.Material.Filled.FactCheck" Size="Size.Medium" />
+            <div>
+                <strong>Control de transferencias</strong>
+                <span>Al registrar una transferencia, Pagos valida si la cuenta elegida coincide con la asignada.</span>
+            </div>
+        </a>
     </section>
 
 
@@ -475,14 +491,18 @@
                             </div>
 
 
-                            <div class="account-payments-counter @(PagosDelMes(cuenta.Id) >= UmbralPagosMensuales ? "is-at-limit" : "")"
+                            <div class="account-payments-counter @(PagosDelMes(cuenta.Id) >= cuenta.LimiteTransferenciasMensual ? "is-at-limit" : "")"
                                  title="Contador informativo de cobros de familias no anulados en el mes. No bloquea pagos.">
-                                <MudIcon Icon="@Icons.Material.Filled.ReceiptLong" Size="Size.Small" />
-                                <span>@PagosDelMes(cuenta.Id) / @UmbralPagosMensuales pagos · @MesPagosTexto</span>
-                                @if (PagosDelMes(cuenta.Id) >= UmbralPagosMensuales)
-                                {
-                                    <strong>Revisar límite</strong>
-                                }
+                                <div class="account-counter-head">
+                                    <div class="account-counter-copy">
+                                        <MudIcon Icon="@Icons.Material.Filled.ReceiptLong" Size="Size.Small" />
+                                        <span>@PagosDelMes(cuenta.Id) / @cuenta.LimiteTransferenciasMensual pagos · @MesPagosTexto</span>
+                                    </div>
+                                    <strong style="color:@ColorCupo(cuenta)">@EstadoCupo(cuenta) · @PorcentajeCuenta(cuenta).ToString("0")%</strong>
+                                </div>
+                                <div class="account-progress-shell" aria-hidden="true">
+                                    <span class="account-progress-fill" style="width:@Math.Min(100m, PorcentajeCuenta(cuenta)).ToString(System.Globalization.CultureInfo.InvariantCulture)%; background:@ColorCupo(cuenta)"></span>
+                                </div>
                             </div>
 
                             <div class="account-details">
@@ -928,8 +948,13 @@
                 </div>
 
 
-                <div class="full">
+                <div class="form-field full compact-stack">
 
+                    <label>
+                        Límite mensual de transferencias
+                    </label>
+                    <input type="number" min="1" @bind="_formCuenta.LimiteTransferenciasMensual" />
+                    <small>Usado para mostrar alertas visuales de capacidad: mitad del cupo, casi llena y peligro de sobrepaso.</small>
                     <label class="premium-checkbox">
 
                         <input type="checkbox"

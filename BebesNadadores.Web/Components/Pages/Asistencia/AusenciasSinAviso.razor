@@ -2,6 +2,7 @@
 @rendermode InteractiveServer
 @attribute [Authorize(Policy = PoliticasSistema.GestionAdministrativa)]
 @using BebesNadadores.Application.Comunicaciones
+@using BebesNadadores.Web.Components.Shared.Utils
 @using BebesNadadores.Domain.Common
 @using BebesNadadores.Domain.Enums
 @using BebesNadadores.Infrastructure.Persistence
@@ -38,15 +39,22 @@
     </section>
 
     <section class="aus-filter">
+        <div class="aus-date-nav">
+            <button type="button" class="aus-button aus-arrow" title="Día anterior" aria-label="Día anterior" disabled="@_cargando" @onclick="() => MoverDia(-1)">‹</button>
+            <div class="aus-date-field"><span>Fecha</span><BnDatePicker @bind-Value="_fecha" @bind-Value:after="CambiarFechaAsync" Disabled="@_cargando" /></div>
+            <button type="button" class="aus-button aus-arrow" title="Día siguiente" aria-label="Día siguiente" disabled="@_cargando" @onclick="() => MoverDia(1)">›</button>
+            <button type="button" class="aus-button" disabled="@_cargando" @onclick="IrHoyAsync">Hoy</button>
+        </div>
         <label>Buscar alumno
             <input type="search" @bind="_buscar" @bind:event="oninput" placeholder="Nombre o apellido..." />
         </label>
-        <label>Período
-            <select @bind="_dias" @bind:after="CargarAsync">
-                <option value="7">Últimos 7 días</option>
-                <option value="30">Últimos 30 días</option>
-                <option value="90">Últimos 90 días</option>
-                <option value="365">Último año</option>
+        <label>Clase
+            <select @bind="_sesion" disabled="@_cargando">
+                <option value="">Todas las clases</option>
+                @foreach (var grupo in Grupos)
+                {
+                    <option value="@grupo.Key">@grupo.First().Horario · @grupo.First().Nivel</option>
+                }
             </select>
         </label>
     </section>
@@ -55,13 +63,34 @@
     {
         <p>Cargando ausencias...</p>
     }
-    else if (Filtradas.Count == 0)
+    else if (_items.Count == 0)
     {
         <section class="aus-empty">No hay ausencias sin aviso registradas para el período y la búsqueda seleccionados.</section>
     }
     else
     {
-        <section class="aus-list">
+        <section class="aus-layout">
+            <aside class="aus-class-list" aria-label="Clases con ausencias">
+                <h2>Clases con ausencias <span>@Grupos.Count</span></h2>
+                @foreach (var grupo in Grupos)
+                {
+                    var seleccionada = _sesion == grupo.Key.ToString();
+                    <button type="button" class="aus-class @(seleccionada ? "selected" : "")" aria-pressed="@(seleccionada ? "true" : "false")" @onclick="() => _sesion = grupo.Key.ToString()">
+                        <span class="aus-class-top"><strong>@grupo.First().Horario</strong><span class="aus-count">@grupo.Count() @(grupo.Count() == 1 ? "ausente" : "ausentes")</span></span>
+                        <span class="aus-level">@grupo.First().Nivel</span>
+                        <span class="aus-class-detail">@grupo.First().Turno</span>
+                    </button>
+                }
+            </aside>
+            <div class="aus-list">
+                <div class="aus-results-head">
+                    <h2>Alumnos ausentes</h2>
+                    <span>@Filtradas.Count resultado(s)</span>
+                </div>
+                @if (Filtradas.Count == 0)
+                {
+                    <section class="aus-empty">No hay alumnos que coincidan con la búsqueda.</section>
+                }
             @foreach (var item in Filtradas)
             {
                 <article class="aus-item" @key="item.AsistenciaId">
@@ -69,7 +98,7 @@
                         <strong>@item.Alumno</strong>
                         <div class="aus-meta">
                             <span>@item.Fecha.ToString("dd/MM/yyyy")</span>
-                            <span>@item.Horario</span>
+                            <span>@item.Horario · @item.Nivel</span>
                         </div>
                         @if (string.IsNullOrWhiteSpace(item.Telefono))
                         {
@@ -98,13 +127,14 @@
                     </div>
                 </article>
             }
+            </div>
         </section>
     }
 </div>
 
 @code {
     private sealed record AusenciaItem(Guid AsistenciaId, Guid BebeId, Guid SesionId,
-        string Alumno, DateOnly Fecha, string Horario, string Responsable, string? Telefono);
+        string Alumno, DateOnly Fecha, string Horario, string Nivel, string Turno, string Responsable, string? Telefono);
 
     private const string MensajeWhatsApp =
         "Hola como están!! Figura en el grupo que {bebe} estuvo ausente, siempre recuerden avisarnos por favor para poder  poner la clase en la lista de recuperación y así reprogramarla otro día. No obstante puede haberles sucedido algo de último momento por lo tanto la próxima clase personalmente tratamos de darle algún lugar para recuperarla.!! Esperamos estén bien un abrazoooo";
@@ -116,13 +146,19 @@
     private readonly List<AusenciaItem> _items = [];
     private bool _cargando = true;
     private string _buscar = string.Empty;
-    private int _dias = 30;
+    private DateOnly _fecha = FechaArgentina.Hoy;
+    private string _sesion = "";
+    private async Task MoverDia(int delta) { _fecha = _fecha.AddDays(delta); await CambiarFechaAsync(); }
+    private async Task IrHoyAsync() { _fecha = FechaArgentina.Hoy; await CambiarFechaAsync(); }
+    private async Task CambiarFechaAsync() { _sesion = ""; await CargarAsync(); }
+    private List<IGrouping<Guid, AusenciaItem>> Grupos => _items.GroupBy(x => x.SesionId)
+        .OrderBy(x => x.First().Horario).ThenBy(x => x.First().Nivel).ToList();
     private string? _error;
     private string? _mensaje;
 
     private List<AusenciaItem> Filtradas => _items
-        .Where(x => string.IsNullOrWhiteSpace(_buscar)
-            || x.Alumno.Contains(_buscar.Trim(), StringComparison.OrdinalIgnoreCase))
+        .Where(x => (string.IsNullOrWhiteSpace(_sesion) || x.SesionId.ToString() == _sesion) && (string.IsNullOrWhiteSpace(_buscar)
+            || x.Alumno.Contains(_buscar.Trim(), StringComparison.OrdinalIgnoreCase)))
         .ToList();
 
     protected override async Task OnInitializedAsync() => await CargarAsync();
@@ -134,13 +170,13 @@
         _mensaje = null;
         try
         {
-            var hoy = FechaArgentina.Hoy;
-            var desde = hoy.AddDays(-_dias);
+            var hoy = _fecha;
+            var seleccionAnterior = _sesion;
             await using var db = await DbFactory.CreateDbContextAsync();
             var datos = await db.Asistencias.AsNoTracking()
                 .Where(x => x.Estado == EstadoAsistencia.Ausente && !x.EsRecupero
-                    && x.SesionClase.Fecha >= desde && x.SesionClase.Fecha <= hoy)
-                .Include(x => x.SesionClase).ThenInclude(x => x.Turno)
+                    && x.SesionClase.Fecha == hoy)
+                .Include(x => x.SesionClase).ThenInclude(x => x.Turno).ThenInclude(x => x.Nivel)
                 .Include(x => x.Bebe).ThenInclude(x => x.Responsables)
                     .ThenInclude(x => x.Responsable)
                 .OrderByDescending(x => x.SesionClase.Fecha)
@@ -168,13 +204,19 @@
                     asistencia.Id, asistencia.BebeId, asistencia.SesionClaseId,
                     $"{asistencia.Bebe.Nombre} {asistencia.Bebe.Apellido}".Trim(),
                     sesion.Fecha,
-                    $"{sesion.Turno.Nombre} · {sesion.HoraInicio:HH\\:mm}",
+                    $"{sesion.HoraInicio:HH\\:mm}",
+                    sesion.Turno.Nivel.Nombre, sesion.Turno.Nombre,
                     contacto is null ? "" : $"{contacto.Nombre} {contacto.Apellido}".Trim(),
                     contacto?.WhatsApp));
             }
+            _sesion = Grupos.Any(g => g.Key.ToString() == seleccionAnterior)
+                ? seleccionAnterior : (Grupos.FirstOrDefault()?.Key.ToString() ?? "");
         }
         catch (Exception ex)
         {
+            _items.Clear();
+            _enviados.Clear();
+            _sesion = "";
             _error = "No se pudieron cargar las ausencias: " + ex.Message;
         }
         finally

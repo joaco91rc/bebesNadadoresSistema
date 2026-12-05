@@ -108,6 +108,11 @@
                                 <small>@resultado.Detalle</small>
                             </span>
 
+                            @if (resultado.Tipo != TipoResultadoBusqueda.Comprobante)
+                            {
+                                <button type="button" class="bn-search-pagos" @onclick='() => AbrirTab(resultado, "asistencia")' @onclick:stopPropagation="true">Asistencia</button>
+                                <button type="button" class="bn-search-pagos" @onclick='() => AbrirTab(resultado, "recuperos")' @onclick:stopPropagation="true">Recuperos</button>
+                            }
                             @if (_puedeCobrar && resultado.Tipo != TipoResultadoBusqueda.Comprobante)
                             {
                                 <button type="button"
@@ -273,6 +278,12 @@
         Navigation.NavigateTo(url);
     }
 
+
+    private void AbrirTab(ResultadoBusquedaDto resultado, string tab)
+    {
+        Limpiar();
+        Navigation.NavigateTo($"/clientes/{resultado.BebeId}?tab={tab}");
+    }
 
     private void AbrirPagos(
         ResultadoBusquedaDto resultado)

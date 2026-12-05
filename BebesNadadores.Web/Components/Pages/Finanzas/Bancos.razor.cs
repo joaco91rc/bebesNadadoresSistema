@@ -22,7 +22,9 @@ public partial class Bancos : ComponentBase
     protected IReadOnlyDictionary<Guid, int> _pagosMesPorCuenta =
         new Dictionary<Guid, int>();
 
-    protected const int UmbralPagosMensuales = 45;
+    protected decimal PorcentajeCuenta(CuentaBancariaDto cuenta) => 100m * PagosDelMes(cuenta.Id) / Math.Max(1, cuenta.LimiteTransferenciasMensual);
+    protected string EstadoCupo(CuentaBancariaDto cuenta) => PorcentajeCuenta(cuenta) switch { >= 100 => "Cupo agotado", >= 95 => "Riesgo de sobrepaso", >= 75 => "Cuenta casi llena", >= 50 => "Mitad del cupo", _ => "Disponible" };
+    protected string ColorCupo(CuentaBancariaDto cuenta) => PorcentajeCuenta(cuenta) switch { >= 95 => "#dc4444", >= 75 => "#e98a26", >= 50 => "#b88a00", _ => "#26965b" };
 
     protected int PagosDelMes(Guid cuentaId) =>
         _pagosMesPorCuenta.TryGetValue(cuentaId, out var cantidad) ? cantidad : 0;
@@ -541,6 +543,7 @@ public partial class Bancos : ComponentBase
                     SaldoInicial =
                         existente.SaldoInicial,
 
+                    LimiteTransferenciasMensual = existente.LimiteTransferenciasMensual,
                     Activa =
                         existente.Activa
                 };

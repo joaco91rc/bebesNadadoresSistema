@@ -13,12 +13,25 @@ using BebesNadadores.Domain.Enums;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using MudBlazor;
+using Microsoft.EntityFrameworkCore;
+using BebesNadadores.Infrastructure.Persistence;
 using Microsoft.JSInterop;
 
 namespace BebesNadadores.Web.Components.Pages.Finanzas;
 
 public partial class Pagos : ComponentBase
 {
+    [Inject] private IDbContextFactory<AppDbContext> CuentaFactory {get;set;} = default!;
+    private Guid? _cuentaEsperada;
+    private bool _confirmarCuentaDistinta;
+    private bool CuentaDistinta => _pagoForm.MedioPago == MedioPago.Transferencia && _cuentaEsperada.HasValue && _pagoForm.CuentaBancariaId.HasValue && _cuentaEsperada != _pagoForm.CuentaBancariaId;
+    private string CuentaEsperadaTexto => _cuentasBancarias.FirstOrDefault(c=>c.Id==_cuentaEsperada)?.Alias ?? (_cuentaEsperada.HasValue ? "Cuenta asignada sin alias o inactiva" : "Sin cuenta asignada");
+    private async Task CargarCuentaEsperadaAsync(Guid bebeId)
+    {
+        await using var db=await CuentaFactory.CreateDbContextAsync();
+        _cuentaEsperada=await db.Bebes.Where(b=>b.Id==bebeId).Select(b=>b.CuentaTransferenciaId).SingleOrDefaultAsync();
+    }
+
     [Inject] private BebesNadadores.Web.Services.Facturas.FacturasService ServicioFacturas {get;set;} = default!;
     private List<BebesNadadores.Web.Services.Facturas.FacturaCuentaFiscal> _facturasFiscales = [];
     private IEnumerable<BebesNadadores.Web.Services.Facturas.FacturaCuentaFiscal> FacturasPago(Guid pagoId)
@@ -957,6 +970,8 @@ protected sealed class MovimientoCuentaViewModel
             };
 
 
+        _confirmarCuentaDistinta = false;
+        await CargarCuentaEsperadaAsync(_cuenta.BebeId);
         _modalPago =
             true;
 
@@ -1230,6 +1245,7 @@ protected async Task LimpiarBusquedaAsync()
     protected async Task MedioPagoCambioAsync(
         ChangeEventArgs e)
     {
+        _confirmarCuentaDistinta = false;
         if (
             Enum.TryParse<MedioPago>(
                 e.Value?.ToString(),
@@ -1356,6 +1372,12 @@ protected async Task LimpiarBusquedaAsync()
                 await ObtenerUsuarioIdAsync();
 
 
+            await CargarCuentaEsperadaAsync(_pagoForm.BebeId);
+            if (CuentaDistinta && !_confirmarCuentaDistinta)
+            {
+                _errorPago = "La cuenta receptora no coincide con la asignada. Confirmá la excepción.";
+                return;
+            }
             var resultado =
                 await PagoService
                     .RegistrarAsync(

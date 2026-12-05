@@ -14,4 +14,7 @@ public sealed record CuentaBancariaDto(
     string Titular,
     string Moneda,
     decimal SaldoInicial,
-    bool Activa);
+    bool Activa)
+{
+    public int LimiteTransferenciasMensual { get; init; } = 45;
+}

@@ -1624,3 +1624,21 @@
 .bebe-baja-aviso ::deep .mud-icon-root { flex:none; color:#c28a48; margin-top:2px; }
 .bebe-baja-aviso strong { display:block; line-height:1.4; }
 .bebe-baja-aviso p { margin:8px 0 0; line-height:1.5; }
+
+
+/* La botonera se adapta al ancho real de cada tarjeta. */
+.baby-card { container-type:inline-size; }
+.baby-card-footer { flex-direction:row; flex-wrap:nowrap; align-items:center; gap:5px; padding:9px 10px; min-width:0; }
+.baby-card-footer .profile-button, .baby-card-footer .toggle-status { flex:0 0 auto; width:auto; min-width:0; padding:0 6px; font-size:11px; gap:4px; white-space:nowrap; justify-content:center; }
+.baby-card-footer .toggle-status { margin-left:0; }
+.baby-card-footer .toggle-status.disable { margin-left:auto; }
+.baby-card-footer ::deep svg { width:15px; height:15px; }
+@container (max-width: 455px) {
+ .baby-card-footer .profile-button { width:32px; padding:0; }
+ .baby-card-footer .profile-button .card-action-label { display:none; }
+}
+@container (max-width: 285px) {
+ .baby-card-footer .toggle-status { width:32px; padding:0; }
+ .baby-card-footer .toggle-status .card-action-label { display:none; }
+}
+

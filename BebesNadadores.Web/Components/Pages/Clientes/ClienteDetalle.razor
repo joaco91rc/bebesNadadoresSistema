@@ -1,3 +1,4 @@
+@using BebesNadadores.Web.Components.Shared.Utils
 @page "/clientes/{BebeId:guid}"
 
 @attribute [Authorize(Policy = PoliticasSistema.ConsultaGeneral)]
@@ -12,6 +13,7 @@
 @using BebesNadadores.Domain.Enums
 
 @inject IBebeLegajoService LegajoService
+@inject IBebeService BebeService
 @inject IAsistenciaService AsistenciaPrimeraClase
 @inject AuthenticationStateProvider AuthPrimeraClase
 @inject NavigationManager Navigation
@@ -64,6 +66,17 @@ else if (_legajo is not null)
            HEADER
            ===================================================== *@
 
+        @if (_mostrarBaja && _puedeGestionar)
+        {
+            <section class="profile-hero profile-deactivate">
+                <h3>Confirmar baja</h3><p>Se conserva el historial del alumno.</p>
+                <div class="profile-deactivate-fields"><div><label>Fecha de baja</label><BnDatePicker @bind-Value="_fechaBaja" MaxDate="@FechaArgentina.Hoy" Disabled="@_guardandoBaja" /></div>
+                <div><label for="profile-motivo-baja">Motivo de baja</label><textarea id="profile-motivo-baja" maxlength="300" @bind="_motivoBaja" disabled="@_guardandoBaja" placeholder="Motivo de baja"></textarea></div></div>
+                <div class="profile-deactivate-actions"><button class="hero-action-button" type="button" disabled="@_guardandoBaja" @onclick="() => _mostrarBaja = false">Cancelar</button>
+                <button class="hero-action-button danger" type="button" disabled="@_guardandoBaja" @onclick="ConfirmarBajaFichaAsync">Confirmar baja</button></div>
+                @if (!string.IsNullOrWhiteSpace(_errorBajaFicha)) { <p role="alert">@_errorBajaFicha</p> }
+            </section>
+        }
         <section class="profile-hero">
 
             <div class="hero-glow"></div>
@@ -81,9 +94,14 @@ else if (_legajo is not null)
 
 
                 <div class="hero-actions">
+                    @if (_puedeGestionar && _legajo.Estado == EstadoBebe.Activo)
+                    {
+                        <button class="hero-action-button danger" type="button" @onclick="() => _mostrarBaja = !_mostrarBaja"><MudIcon Icon="@Icons.Material.Filled.PersonOff" Size="Size.Small" /> Dar de baja</button>
+                    }
                     <AuthorizeView Policy="@PoliticasSistema.GestionCaja">
                         <Authorized>
-                            <a class="whatsapp-button" href="@($"/clientes/{BebeId}/datos-fiscales")"><MudIcon Icon="@Icons.Material.Filled.Receipt" Size="Size.Small" /> Datos fiscales</a>
+                            <a class="hero-action-button" href="@($"/bancos/distribucion?bebe={BebeId}")"><MudIcon Icon="@Icons.Material.Filled.AccountBalance" Size="Size.Small" /> Alias / cuenta</a>
+                            <a class="hero-action-button" href="@($"/clientes/{BebeId}/datos-fiscales")"><MudIcon Icon="@Icons.Material.Filled.Receipt" Size="Size.Small" /> Datos fiscales</a>
                         </Authorized>
                     </AuthorizeView>
 
@@ -92,7 +110,7 @@ else if (_legajo is not null)
                          !string.IsNullOrWhiteSpace(
                              _legajo.ResponsablePrincipal.WhatsApp))
                     {
-                        <button type="button" class="whatsapp-button" @onclick="AbrirWhatsAppLegajoAsync">
+                        <button type="button" class="hero-action-button success" @onclick="AbrirWhatsAppLegajoAsync">
 
                             <MudIcon Icon="@Icons.Material.Filled.Chat" Size="Size.Small" />
 
@@ -151,6 +169,7 @@ else if (_legajo is not null)
                             @ObtenerEdadTexto()
 
                         </span>
+                        <span class="hero-birth"><MudIcon Icon="@Icons.Material.Filled.CalendarMonth" Size="Size.Small" /> Nacimiento <strong>@_legajo.FechaNacimiento.ToString("dd/MM/yyyy")</strong></span>
 
 
                         <span>
@@ -1228,6 +1247,11 @@ else if (_legajo is not null)
                     </div>
 
 
+                @if (_puedeGestionar && _legajo.InscripcionActual is { } inscripcionBeca)
+                {
+                    <BecaInscripcionPanel @key="inscripcionBeca.Id" InscripcionId="inscripcionBeca.Id" BebeId="BebeId" />
+                }
+
                     <div class="schedule-section">
 
                         <h3>
@@ -1798,6 +1822,25 @@ else if (_legajo is not null)
 
 
 @code {
+    private bool _mostrarBaja, _guardandoBaja;
+    private DateOnly _fechaBaja = FechaArgentina.Hoy;
+    private string _motivoBaja = "", _errorBajaFicha = "";
+    private async Task ConfirmarBajaFichaAsync()
+    {
+        if (_guardandoBaja) return;
+        _guardandoBaja = true;
+        _errorBajaFicha = "";
+        try
+        {
+            await Permisos.ExigirAsync(PoliticasSistema.GestionAdministrativa);
+            await BebeService.DarDeBajaAsync(BebeId, new DarDeBajaBebeDto { Fecha = _fechaBaja, Motivo = _motivoBaja });
+            _mostrarBaja = false;
+            await CargarAsync();
+        }
+        catch (Exception ex) { _errorBajaFicha = ex.Message; }
+        finally { _guardandoBaja = false; }
+    }
+
 
     [Parameter]
     public Guid BebeId { get; set; }
@@ -1982,6 +2025,10 @@ else if (_legajo is not null)
         _origenPrimeraClase = null;
         if (string.Equals(TabInicial, "asistencia", StringComparison.OrdinalIgnoreCase)) _tab = TabLegajo.Asistencia;
         else if (string.Equals(TabInicial, "inscripcion", StringComparison.OrdinalIgnoreCase)) _tab = TabLegajo.Inscripcion;
+        else if (string.Equals(TabInicial, "recuperos", StringComparison.OrdinalIgnoreCase)) _tab = TabLegajo.Recuperos;
+        else if (string.Equals(TabInicial, "pagos", StringComparison.OrdinalIgnoreCase)) _tab = TabLegajo.Pagos;
+        else _tab = TabLegajo.Resumen;
+        _mostrarBaja = false;
         await CargarAsync();
     }
 

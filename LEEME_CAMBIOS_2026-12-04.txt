@@ -1,0 +1,19 @@
+BEBÉS NADADORES — PARCHE 04/12/2026
+Estado: implementación sin compilación ni pruebas de integración; no desplegar directamente en producción.
+
+Copiar el contenido del ZIP sobre la raíz del repositorio. Revisar git diff.
+Requiere SDK .NET 10 y PostgreSQL de pruebas. Ejecutar dotnet restore y dotnet build.
+Migración incluida: 20261204210000_LimiteTransferencias. Verificar primero en una copia de la base.
+Ejemplo: dotnet ef database update --project BebesNadadores.Infrastructure --startup-project BebesNadadores.Web
+No aplicar a producción antes de probar y respaldar la base.
+
+Pruebas manuales mínimas:
+- Morosidad: deuda noviembre y diciembre en término = una vencida; después del vencimiento = dos.
+- Ficha: nacimiento, enlaces y baja lógica; asistencia y recuperos desde buscador.
+- Banco: límite original 45, cambiarlo y verificar persistencia; umbrales 50/75/95/100.
+- Distribución: seleccionar una o varias fichas y reasignar; validar cuenta distinta al registrar transferencia desde Pagos.
+- Becas: 50% y 100%, inicio y fin por mes, generación manual individual, por lote y automática; comprobar descuento de hermanos y no modificar cuotas existentes.
+- Ausencias: fecha, clase y marca WhatsApp persistente.
+- Reservas: 20 por página, pendientes y registradas, y grilla agrupada por día del próximo ciclo.
+
+Decisiones y pendientes: baja desde ficha conserva historial incluso sin pagos. Las becas se aplican sobre el importe neto de otros descuentos y sólo a cuotas nuevas; no se trasladan automáticamente a otra inscripción. El control histórico de bonificaciones sigue accesible por URL, se retiraron los botones de alta de Pagos. Las alertas de cupo están en tarjetas de Bancos, no en campana. La reasignación no envía WhatsApp automáticamente ni genera enlace de aviso. La validación de alias se realiza en el formulario Pagos, no en todos los flujos alternativos de cobro. Se conserva el contador mensual existente de pagos bancarios (no extracto bancario real). Revisar especialmente el snapshot EF y el diseño responsivo antes de publicar. La grilla por día es una vista agrupada, no una turnera con eje horario compartido. No se han añadido los filtros adicionales de estado/nivel a la lista de reservas ni paginado la previsualización de formalización. 

@@ -3039,3 +3039,112 @@
   background: rgba(255, 174, 66, .13); border-color: rgba(225, 146, 47, .5);
 }
 .account-payments-counter strong { color: #b86613; }
+
+.bank-tools-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+.tool-card {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    padding: 16px 18px;
+    border-radius: 16px;
+    text-decoration: none;
+    color: var(--mud-palette-text-primary);
+    border: 1px solid rgba(48, 184, 239, .14);
+    background: linear-gradient(180deg, rgba(48,184,239,.08), rgba(18,37,56,.14));
+    box-shadow: 0 8px 24px rgba(4, 28, 40, .12);
+}
+
+.tool-card strong {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 15px;
+}
+
+.tool-card span {
+    display: block;
+    color: var(--mud-palette-text-secondary, #8aa0b0);
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.tool-card:hover {
+    border-color: rgba(48, 184, 239, .28);
+    transform: translateY(-1px);
+}
+
+.account-payments-counter {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px;
+  margin: 12px 0;
+  border-radius: 13px;
+  border: 1px solid rgba(48, 184, 239, .22);
+  background: linear-gradient(180deg, rgba(48,184,239,.10), rgba(48,184,239,.05));
+  color: var(--mud-palette-text-primary);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.account-counter-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+}
+
+.account-counter-copy {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-width:0;
+}
+
+.account-counter-copy span {
+  color: var(--mud-palette-text-primary);
+}
+
+.account-progress-shell {
+  width:100%;
+  height:10px;
+  border-radius:999px;
+  overflow:hidden;
+  background: rgba(145, 164, 180, .22);
+}
+
+.account-progress-fill {
+  display:block;
+  height:100%;
+  border-radius:999px;
+  box-shadow: 0 0 16px rgba(0,0,0,.12) inset;
+}
+
+.account-payments-counter.is-at-limit {
+  background: linear-gradient(180deg, rgba(255,174,66,.16), rgba(255,174,66,.08));
+  border-color: rgba(225, 146, 47, .45);
+}
+
+.account-payments-counter strong { color: #ffcb76; }
+
+.compact-stack {
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+}
+
+.compact-stack > label {
+    margin-bottom: 0;
+}
+
+@media (max-width: 980px) {
+    .bank-tools-strip {
+        grid-template-columns: 1fr;
+    }
+}

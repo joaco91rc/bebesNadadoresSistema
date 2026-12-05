@@ -23,6 +23,16 @@ public class Inscripcion : EntidadAuditable
     public ICollection<InscripcionTurno> Turnos { get; set; } = new List<InscripcionTurno>();
     public ICollection<Cuota> Cuotas { get; set; } = new List<Cuota>();
 
+    public int BecaPorcentaje { get; set; }
+    public DateOnly? BecaDesde { get; set; }
+    public DateOnly? BecaHasta { get; set; }
+    public string? BecaMotivo { get; set; }
+    public bool BecaActiva { get; set; }
+
+    public decimal AplicarBeca(decimal importe, DateOnly periodo) =>
+        BecaActiva && BecaDesde.HasValue && BecaDesde.Value <= periodo && (!BecaHasta.HasValue || BecaHasta.Value >= periodo)
+            ? Math.Round(importe * (100 - Math.Clamp(BecaPorcentaje, 0, 100)) / 100m, 2, MidpointRounding.AwayFromZero) : importe;
+
     public TipoDescuento? TipoDescuento { get; set; }
 
 public decimal? ValorDescuento { get; set; }

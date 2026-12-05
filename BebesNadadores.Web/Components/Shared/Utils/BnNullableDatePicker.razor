@@ -4,7 +4,9 @@
 
     <MudDatePicker Date="@FechaInterna"
                    DateChanged="FechaCambiadaAsync"
-                   DateFormat="dd/MM/yyyy"
+                   DateFormat="@(SoloMes ? "MM/yyyy" : "dd/MM/yyyy")"
+                   OpenTo="@(SoloMes ? OpenTo.Month : OpenTo.Date)"
+                   FixDay="@(SoloMes ? (int?)1 : null)"
                    Culture="@Cultura"
                    Editable="true"
                    Clearable="true"
@@ -15,7 +17,7 @@
                    Disabled="@Disabled"
                    MinDate="@MinDateTime"
                    MaxDate="@MaxDateTime"
-                   Placeholder="@Placeholder"
+                   Placeholder="@(SoloMes ? "MM/yyyy" : Placeholder)"
                    Adornment="Adornment.End"
                    AdornmentIcon="@Icons.Material.Filled.CalendarMonth"
                    AnchorOrigin="Origin.BottomLeft"
@@ -33,6 +35,9 @@
     [Parameter]
     public EventCallback<DateOnly?> ValueChanged { get; set; }
 
+
+    [Parameter]
+    public bool SoloMes { get; set; }
 
     [Parameter]
     public bool Disabled { get; set; }

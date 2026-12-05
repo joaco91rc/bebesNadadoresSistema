@@ -16,92 +16,13 @@
     <h1>Reserva de vacantes</h1>
     <p>Apartá el lugar para el próximo ciclo. Podés cobrar los $40.000 ahora
        o guardar la reserva y registrar el pago más adelante.</p></div>
-    <button class="rv-btn" @onclick="CargarAsync">Actualizar</button></header>
-@if(!string.IsNullOrEmpty(_error)){<p class="rv-error">@_error</p>}
+    <div class="rv-head-actions">
+        <button type="button" class="rv-btn ghost" disabled="@(_guardando || _cargando)" @onclick="CargarAsync"><MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" /> Actualizar</button>
+        <button type="button" class="rv-btn primary" disabled="@(_guardando || _cargando)" @onclick="AbrirNuevaReserva"><MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" /> Nueva reserva</button>
+    </div></header>
+@if(!_modalReserva && !string.IsNullOrEmpty(_error)){<p class="rv-error">@_error</p>}
 @if(!string.IsNullOrEmpty(_mensaje)){<p class="rv-ok">@_mensaje</p>}
 
-<div class="rv-cols">
-<section class="rv-card" id="nueva-reserva"><h2>Nueva reserva</h2>
-    @if(_ciclos.Count==0){<p>No hay ciclos futuros configurados. Primero creá el ciclo y su grilla semanal.</p>}
-    else {
-        <label>Ciclo lectivo futuro</label>
-        <select value="@_cicloId" @onchange="CambiarCicloReservaAsync">
-            @foreach(var ciclo in _ciclos){<option value="@ciclo.Id">@ciclo.Anio · desde @ciclo.Desde.ToString("dd/MM/yyyy")</option>}
-        </select>
-        <div class="rv-alumno-autocomplete">
-            <SelectorAlumnoReserva TAlumno="BebeItem"
-                                   Alumnos="@_bebes"
-                                   ObtenerId="@(x => x.Id)"
-                                   ObtenerTexto="@(x => x.Nombre)"
-                                   @bind-SelectedId="BebeSeleccionadoId"
-                                   Disabled="@(_guardando || _cargando)" />
-        </div>
-        <label>Nivel para el próximo ciclo</label>
-        <select value="@_nivelReservaId" @onchange="CambiarNivelReserva">
-            <option value="">Elegí un nivel</option>
-            @foreach (var nivel in _disponibilidad
-                .GroupBy(x => new { x.NivelId, x.Nivel, x.NivelOrden })
-                .Select(g => g.Key)
-                .OrderBy(x => x.NivelOrden).ThenBy(x => x.Nivel))
-            {
-                <option value="@nivel.NivelId">@nivel.Nivel</option>
-            }
-        </select>
-        <p class="rv-note">Elegí el nivel que cursará el próximo año, aunque hoy asista a otro nivel.</p>
-        <label>Turno del ciclo a reservar</label>
-        <select @bind="_turnoId" disabled="@(string.IsNullOrWhiteSpace(_nivelReservaId) || _cargandoDisponibilidad)">
-            <option value="">@(string.IsNullOrWhiteSpace(_nivelReservaId) ? "Primero elegí un nivel" : "Elegí horario")</option>
-            @foreach(var turno in _turnos.Where(t => t.CicloId.ToString() == _cicloId
-                && t.NivelId.ToString() == _nivelReservaId)){
-                <option value="@turno.Id">
-                    @turno.Nombre · @TextoDia(turno.Dia) · @turno.Hora.ToString("HH:mm")
-                    (@(CuposLibres(turno.Id) > 0 ? $"{CuposLibres(turno.Id)} libres" : "COMPLETO"))
-                </option>
-            }
-        </select>
-        <a class="rv-dispo-shortcut" href="#disponibilidad-vacantes">Ver disponibilidad completa de vacantes</a>
-        @if (Guid.TryParse(_turnoId, out _))
-        {
-            <p class="rv-selected">Horario seleccionado. Elegí si se cobra ahora o más adelante.</p>
-        }
-        <label>¿Cuándo paga la familia?</label>
-        <select @bind="_modoReserva">
-            <option value="pagar">Paga ahora · Registrar reserva y cobro</option>
-            <option value="pendiente">Paga después · Guardar el lugar</option>
-        </select>
-        @if (_modoReserva == "pagar")
-        {
-            <label>Medio de pago</label>
-            <select @bind="_medioPago">
-                @foreach(var medio in Enum.GetValues<MedioPago>()){
-                    <option value="@medio">@medio</option>
-                }
-            </select>
-            @if(_medioPago.RequiereCuentaBancaria()){
-                <label>Cuenta bancaria que recibió el dinero</label>
-                <select @bind="_cuentaId"><option value="">Seleccioná cuenta</option>
-                    @foreach(var cuenta in _cuentas){
-                        <option value="@cuenta.Id">@cuenta.Nombre</option>
-                    }
-                </select>
-            }
-            <p class="rv-note">Se registrarán $40.000 en Pagos y en Caja/Banco.
-            El anticipo se aplicará únicamente a la primera cuota del ciclo.</p>
-        }
-        else
-        {
-            <div class="rv-pending-note">
-                <strong>Lugar apartado · Pago pendiente</strong>
-                <p>El alumno ocupa una vacante, pero todavía no se registra ningún dinero
-                ni se emite comprobante. Podrás cobrar desde el listado de pendientes.</p>
-            </div>
-        }
-        <div class="rv-total">Importe de reserva <strong>$40.000,00</strong></div>
-        <button class="rv-btn primary" disabled="@_guardando" @onclick="RegistrarAsync">
-            @(_guardando ? "Registrando..." : _modoReserva == "pagar" ? "Registrar reserva y pago" : "Guardar lugar sin cobrar")
-        </button>
-    }
-</section>
 <section class="rv-card rv-pendientes">
     <div class="rv-pending-head"><h2>Pendientes de pago (@ReservasPendientesPago.Count)</h2>
         <span>Anticipos por cobrar</span></div>
@@ -112,8 +33,13 @@
     }
     else
     {
-        <div class="rv-pending-list">
-        @foreach (var reserva in ReservasPendientesPago)
+        <div class="rv-pagination">
+            <button type="button" class="rv-btn" disabled="@(PaginaPendienteActual == 0)" @onclick="() => _paginaPendiente = PaginaPendienteActual - 1">Anterior</button>
+            <span>Página @(PaginaPendienteActual + 1) de @TotalPaginasPendientes</span>
+            <button type="button" class="rv-btn" disabled="@(PaginaPendienteActual + 1 >= TotalPaginasPendientes)" @onclick="() => _paginaPendiente = PaginaPendienteActual + 1">Siguiente</button>
+        </div>
+        <div class="rv-pending-list rv-reserva-grid">
+        @foreach (var reserva in ReservasPendientesPago.Skip(PaginaPendienteActual * 20).Take(20))
         {
             <article class="rv-pending-row" @key="reserva.Id">
                 <div><strong>@reserva.Bebe</strong>
@@ -179,44 +105,60 @@
         }
         </div>
     }
-</section></div>
+</section>
 <section class="rv-card rv-registradas"><h2>Todas las reservas registradas (@_reservas.Count)</h2>
     @if (_cargando){<p>Cargando reservas...</p>}
     else if(_reservas.Count==0){<p>Todavía no hay reservas de vacantes.</p>}
     else {
-        @foreach(var reserva in _reservas){
-            <article class="rv-row"><div><strong>@reserva.Bebe</strong>
-                <small>Ciclo @reserva.Anio · @reserva.Turno</small>
-                <small>@reserva.FechaReservaUtc.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy") · @reserva.Estado</small>
-                @if (reserva.FechaPagoUtc.HasValue) { <small>Cobrado el @reserva.FechaPagoUtc.Value.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy")</small> }
-            </div><div class="rv-actions">
-                <strong>@reserva.Importe.ToString("C",System.Globalization.CultureInfo.GetCultureInfo("es-AR"))</strong>
+        <div class="rv-pagination">
+            <input type="search" placeholder="Buscar alumno" @bind="_buscarReserva" @bind:event="oninput" @bind:after="ReiniciarPagina" />
+            <button type="button" class="rv-btn" disabled="@(PaginaActual == 0)" @onclick="() => _paginaReserva = PaginaActual - 1">Anterior</button>
+            <span>Página @(PaginaActual + 1) de @TotalPaginas</span>
+            <button type="button" class="rv-btn" disabled="@(PaginaActual + 1 >= TotalPaginas)" @onclick="() => _paginaReserva = PaginaActual + 1">Siguiente</button>
+        </div>
+        <div class="rv-reserva-grid">
+        @foreach(var reserva in ReservasFiltradas.Skip(PaginaActual * 20).Take(20)){
+            <article class="rv-row"><div class="rv-card-main"><div class="rv-card-header"><strong>@reserva.Bebe</strong>
                 @if (reserva.Estado == EstadoReservaVacanteCiclo.Cancelada)
                 {
                     <span class="rv-state cancelled">Cancelada</span>
                 }
                 else if (!reserva.PagoId.HasValue)
                 {
-                    <span class="rv-state unpaid">Pendiente de pago</span>
+                    <span class="rv-state unpaid">Pendiente</span>
                 }
                 else
                 {
-                    <span class="rv-state associated">Reserva pagada</span>
-                    <a href="@($"/pagos/comprobante/{reserva.PagoId.Value:D}")"
-                       title="Descargar comprobante PDF de reserva de vacante">Descargar recibo PDF</a>
-                    <a href="@($"/pagos?bebeId={reserva.BebeId}")">Ver pagos</a>
+                    <span class="rv-state associated">Pagada</span>
                 }
+            </div>
+                <small>Ciclo @reserva.Anio · @reserva.Turno</small>
+                <small>@reserva.FechaReservaUtc.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy") · @reserva.Estado</small>
+                @if (reserva.FechaPagoUtc.HasValue) { <small>Cobrado el @reserva.FechaPagoUtc.Value.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy")</small> }
                 @if (reserva.Estado != EstadoReservaVacanteCiclo.Cancelada)
                 {
-                    <span class="rv-state @(reserva.InscripcionId.HasValue ? "associated" : "pending")">
+                    <span class="rv-state @(reserva.InscripcionId.HasValue ? "associated" : "pending") rv-inline-state">
                         @(reserva.InscripcionId.HasValue ? "Inscripción asociada" : "Pendiente de inscripción")
                     </span>
                 }
+            </div><div class="rv-actions">
+                <strong>@reserva.Importe.ToString("C",System.Globalization.CultureInfo.GetCultureInfo("es-AR"))</strong>
+                <div class="rv-icon-actions">
+                @if (reserva.PagoId.HasValue)
+                {
+                    <a class="rv-icon-btn" href="@($"/pagos/comprobante/{reserva.PagoId.Value:D}")" title="Descargar comprobante PDF de reserva de vacante" aria-label="Descargar recibo PDF">
+                        <MudIcon Icon="@Icons.Material.Filled.PictureAsPdf" Size="Size.Small" />
+                    </a>
+                    <a class="rv-icon-btn" href="@($"/pagos?bebeId={reserva.BebeId}")" title="Ver pagos" aria-label="Ver pagos">
+                        <MudIcon Icon="@Icons.Material.Filled.Payments" Size="Size.Small" />
+                    </a>
+                }
                 @if(reserva.Estado != EstadoReservaVacanteCiclo.Cancelada &&
                     _ciclosAsociar.Any(c => c.Anio == reserva.Anio && c.Desde > BebesNadadores.Domain.Common.FechaArgentina.Hoy)){
-                    <button type="button" class="rv-btn ghost" disabled="@_guardando"
-                        @onclick="() => AbrirCambioTurno(reserva)">Cambiar horario</button>
+                    <button type="button" class="rv-icon-btn" disabled="@_guardando" title="Cambiar horario" aria-label="Cambiar horario"
+                        @onclick="() => AbrirCambioTurno(reserva)"><MudIcon Icon="@Icons.Material.Filled.SwapHoriz" Size="Size.Small" /></button>
                 }
+                </div>
             </div>
             @if(_cambiandoReservaId == reserva.Id){
                 <div class="rv-change">
@@ -236,6 +178,7 @@
                 </div>
             }</article>
         }
+        </div>
     }
 </section>
 
@@ -377,12 +320,12 @@
             else
             {
                 <div class="rv-dispo-levels">
-                    @foreach (var grupo in visibles.GroupBy(x => new { x.NivelId, x.Nivel, x.NivelOrden })
-                        .OrderBy(x => x.Key.NivelOrden))
+                    @foreach (var grupo in visibles.GroupBy(x => x.Dia)
+                        .OrderBy(x => x.Key))
                     {
                         <div class="rv-level">
                             <div class="rv-level-head">
-                                <h3>@grupo.Key.Nivel</h3>
+                                <h3>@TextoDia(grupo.Key)</h3>
                                 <span>@grupo.Sum(x => x.Disponibles) libres de @grupo.Sum(x => x.CupoTotal)</span>
                             </div>
                             <div class="rv-dispo-turnos">
@@ -392,7 +335,7 @@
                                         <div class="rv-turno-top">
                                             <div>
                                                 <strong>@TextoDia(item.Dia) · @item.Hora.ToString("HH:mm")</strong>
-                                                <small>@item.Turno</small>
+                                                <small>@item.Nivel · @item.Turno</small>
                                             </div>
                                             <span class="rv-slot @(item.Disponibles == 0 ? "full" : "free")">
                                                 @(item.Disponibles == 0 ? "Completo" : $"{item.Disponibles} libres")
@@ -415,8 +358,7 @@
                                             {
                                                 <strong class="rv-overbooked">Excedido por @(item.Ocupados - item.CupoTotal)</strong>
                                             }
-                                                <a href="#nueva-reserva" class="rv-select-turno"
-                                                   @onclick="() => ElegirTurno(item.TurnoId)">Elegir horario</a>
+                                                <button type="button" class="rv-btn ghost rv-select-turno" disabled="@_guardando" @onclick="() => ElegirTurno(item.TurnoId)">Elegir horario</button>
                                         </div>
                                     </div>
                                 }
@@ -428,6 +370,108 @@
         }
     }
 </section>
+@if (_modalReserva)
+{
+    <div class="rv-modal-overlay" @onclick="CerrarNuevaReserva">
+        <section class="rv-card rv-modal bn-simple-modal" role="dialog" aria-modal="true" aria-labelledby="rv-modal-title" @onclick:stopPropagation="true" @onkeydown="TeclaModal">
+            <MudFocusTrap>
+                <header class="rv-modal-header">
+                    <div><span class="rv-kicker">INSCRIPCIONES · PRÓXIMO CICLO</span><h2 id="rv-modal-title">Nueva reserva</h2><p>Elegí el alumno, el horario y la forma de cobro.</p></div>
+                    <button type="button" class="rv-icon-btn" title="Cerrar" aria-label="Cerrar" disabled="@_guardando" @onclick="CerrarNuevaReserva"><MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" /></button>
+                </header>
+                <div class="rv-modal-body">
+                    @if (!string.IsNullOrWhiteSpace(_error)) { <p class="rv-error" role="alert">@_error</p> }
+    @if(_ciclos.Count==0){<p>No hay ciclos futuros configurados. Primero creá el ciclo y su grilla semanal.</p>}
+    else {
+        <div class="rv-form-grid"><div class="rv-modal-field">
+        <label for="rv-ciclo">Ciclo lectivo futuro</label>
+        <select id="rv-ciclo" value="@_cicloId" @onchange="CambiarCicloReservaAsync">
+            @foreach(var ciclo in _ciclos){<option value="@ciclo.Id">@ciclo.Anio · desde @ciclo.Desde.ToString("dd/MM/yyyy")</option>}
+        </select>
+        </div>
+        <div class="rv-alumno-autocomplete rv-modal-field">
+            <SelectorAlumnoReserva TAlumno="BebeItem"
+                                   Alumnos="@_bebes"
+                                   ObtenerId="@(x => x.Id)"
+                                   ObtenerTexto="@(x => x.Nombre)"
+                                   @bind-SelectedId="BebeSeleccionadoId"
+                                   Disabled="@(_guardando || _cargando)" />
+        </div>
+        <div class="rv-modal-field"><label for="rv-nivel">Nivel para el próximo ciclo</label>
+        <select id="rv-nivel" value="@_nivelReservaId" @onchange="CambiarNivelReserva">
+            <option value="">Elegí un nivel</option>
+            @foreach (var nivel in _disponibilidad
+                .GroupBy(x => new { x.NivelId, x.Nivel, x.NivelOrden })
+                .Select(g => g.Key)
+                .OrderBy(x => x.NivelOrden).ThenBy(x => x.Nivel))
+            {
+                <option value="@nivel.NivelId">@nivel.Nivel</option>
+            }
+        </select>
+        <p class="rv-note">Elegí el nivel que cursará el próximo año, aunque hoy asista a otro nivel.</p>
+        </div><div class="rv-modal-field"><label for="rv-turno">Turno del ciclo a reservar</label>
+        <select id="rv-turno" @bind="_turnoId" disabled="@(string.IsNullOrWhiteSpace(_nivelReservaId) || _cargandoDisponibilidad)">
+            <option value="">@(string.IsNullOrWhiteSpace(_nivelReservaId) ? "Primero elegí un nivel" : "Elegí horario")</option>
+            @foreach(var turno in _turnos.Where(t => t.CicloId.ToString() == _cicloId
+                && t.NivelId.ToString() == _nivelReservaId)){
+                <option value="@turno.Id">
+                    @turno.Nombre · @TextoDia(turno.Dia) · @turno.Hora.ToString("HH:mm")
+                    (@(CuposLibres(turno.Id) > 0 ? $"{CuposLibres(turno.Id)} libres" : "COMPLETO"))
+                </option>
+            }
+        </select>
+        </div></div>
+        <a class="rv-dispo-shortcut" href="#disponibilidad-vacantes" @onclick="CerrarNuevaReserva">Ver disponibilidad completa de vacantes</a>
+        @if (Guid.TryParse(_turnoId, out _))
+        {
+            <p class="rv-selected">Horario seleccionado. Elegí si se cobra ahora o más adelante.</p>
+        }
+        <div class="rv-modal-field rv-payment-mode"><label for="rv-modo">¿Cuándo paga la familia?</label>
+        <select id="rv-modo" @bind="_modoReserva">
+            <option value="pagar">Paga ahora · Registrar reserva y cobro</option>
+            <option value="pendiente">Paga después · Guardar el lugar</option>
+        </select></div>
+        @if (_modoReserva == "pagar")
+        {
+            <div class="rv-form-grid"><div class="rv-modal-field"><label for="rv-medio">Medio de pago</label>
+            <select id="rv-medio" @bind="_medioPago">
+                @foreach(var medio in Enum.GetValues<MedioPago>()){
+                    <option value="@medio">@medio</option>
+                }
+            </select></div>
+            @if(_medioPago.RequiereCuentaBancaria()){
+                <div class="rv-modal-field"><label for="rv-cuenta">Cuenta bancaria que recibió el dinero</label>
+                <select id="rv-cuenta" @bind="_cuentaId"><option value="">Seleccioná cuenta</option>
+                    @foreach(var cuenta in _cuentas){
+                        <option value="@cuenta.Id">@cuenta.Nombre</option>
+                    }
+                </select></div>
+            }
+            </div>
+            <p class="rv-note">Se registrarán $40.000 en Pagos y en Caja/Banco.
+            El anticipo se aplicará únicamente a la primera cuota del ciclo.</p>
+        }
+        else
+        {
+            <div class="rv-pending-note">
+                <strong>Lugar apartado · Pago pendiente</strong>
+                <p>El alumno ocupa una vacante, pero todavía no se registra ningún dinero
+                ni se emite comprobante. Podrás cobrar desde el listado de pendientes.</p>
+            </div>
+        }
+        <div class="rv-total">Importe de reserva <strong>$40.000,00</strong></div>
+        <div class="rv-modal-actions">
+            <button type="button" class="rv-btn ghost" disabled="@_guardando" @onclick="CerrarNuevaReserva">Cancelar</button>
+            <button type="button" class="rv-btn primary" disabled="@(_guardando || _cargandoDisponibilidad)" @onclick="RegistrarAsync">
+                @(_guardando ? "Registrando..." : _modoReserva == "pagar" ? "Registrar reserva y pago" : "Guardar lugar sin cobrar")
+            </button>
+        </div>
+    }
+                </div>
+            </MudFocusTrap>
+        </section>
+    </div>
+}
 </div>
 <style>
 /* ==============================================================
@@ -560,7 +604,7 @@
 .rv-page .rv-pending-note strong { color: #d49b37; }
 .rv-page .rv-pending-note p { margin: 5px 0 0; font-size: .84rem; color: var(--rv-muted); }
 .rv-page .rv-pending-list { max-height: 590px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 3px; }
-.rv-page .rv-pending-row { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; padding: 15px; background: var(--rv-tint); border: 1px solid var(--rv-border); border-radius: 13px; }
+.rv-page .rv-pending-row { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; padding: 12px; background: var(--rv-tint); border: 1px solid var(--rv-border); border-radius: 13px; }
 .rv-page .rv-pending-row > div:first-child { flex: 1 1 195px; min-width: 0; }
 .rv-page .rv-pending-row small, .rv-page .rv-row small { display: block; margin-top: 4px; font-size: .8rem; color: var(--rv-muted); }
 .rv-page .rv-pending-actions { display: flex; flex-direction: column; gap: 7px; flex: 0 1 auto; }
@@ -572,11 +616,18 @@
 .rv-page .rv-inline-actions { margin-top: 7px; }
 
 /* Todas las reservas */
-.rv-page .rv-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 13px; justify-content: space-between; padding: 15px 2px; border-bottom: 1px solid var(--rv-border); }
+.rv-page .rv-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; justify-content: space-between; padding: 12px; border: 1px solid var(--rv-border); border-radius: 12px; background: rgba(43, 151, 205, .05); }
 .rv-page .rv-row:last-child { border-bottom: 0; }
 .rv-page .rv-row > div:first-child { flex: 1 1 240px; min-width: 0; }
-.rv-page .rv-actions { display: flex; flex-direction: column; gap: 7px; align-items: flex-end; flex: 1 1 205px; }
+.rv-page .rv-actions { display: flex; flex-direction: column; gap: 7px; align-items: flex-end; flex: 0 0 auto; min-width: 86px; }
 .rv-page .rv-actions a { font-size: .82rem; font-weight: 650; }
+.rv-page .rv-card-main { flex: 1 1 220px; min-width: 0; }
+.rv-page .rv-card-header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:2px; }
+.rv-page .rv-inline-state { margin-top: 8px; }
+.rv-page .rv-icon-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+.rv-page .rv-icon-btn { width:34px; height:34px; display:inline-flex; align-items:center; justify-content:center; border-radius:10px; border:1px solid var(--rv-border); background: rgba(43,151,205,.10); color: #3aa7dd; text-decoration:none; cursor:pointer; }
+.rv-page .rv-icon-btn:hover:not(:disabled) { border-color: rgba(55,168,220,.65); background: rgba(43,151,205,.18); transform: translateY(-1px); }
+.rv-page .rv-icon-btn:disabled { opacity:.55; cursor:not-allowed; }
 .rv-page .rv-state { display: inline-block; width: fit-content; border-radius: 999px; padding: 5px 10px; font-size: .72rem; line-height: 1.3; font-weight: 700; }
 .rv-page .rv-state.associated { color: #268e6b; background: rgba(42,184,125,.14); }
 .rv-page .rv-state.pending { color: #cf9129; background: rgba(245,184,72,.14); }
@@ -660,13 +711,60 @@
     .rv-page .rv-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
     .rv-page .rv-pending-actions { flex: 1 1 100%; flex-direction: row; flex-wrap: wrap; }
     .rv-page .rv-pending-actions .rv-btn { flex: 1; }
-    .rv-page .rv-actions { align-items: flex-start; }
+    .rv-page .rv-actions { align-items: flex-start; min-width: 100%; }
+    .rv-page .rv-icon-actions { justify-content:flex-start; }
     .rv-page .rv-row { gap: 9px; }
     .rv-page .rv-total { align-items: flex-start; flex-direction: column; }
     .rv-page .rv-preview-row { align-items: flex-start; }
 }
+
+.rv-page .rv-reserva-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:10px; }
+.rv-page .rv-reserva-grid .rv-row { border:0; border-radius:12px; padding:12px; }
+.rv-page .rv-pagination { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:12px 0; }
+.rv-page .rv-dispo-levels { grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); align-items:start; }
+.rv-page .rv-dispo-turnos { grid-template-columns:1fr; }
+
+/* Reserva en ventana de trabajo: el listado utiliza todo el ancho. */
+.rv-page .rv-head-actions { display:flex; flex-wrap:wrap; gap:9px; align-items:center; }
+.rv-page .rv-pendientes { margin-top:0; }
+.rv-page .rv-pending-list { max-height:none; overflow:visible; }
+.rv-page .rv-pending-list.rv-reserva-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)); }
+.rv-page .rv-modal-overlay { position:fixed; inset:0; z-index:2700; background:rgba(3,15,25,.66); backdrop-filter:blur(5px); display:grid; place-items:center; padding:18px; }
+.rv-page .rv-modal { width:min(100%,760px); max-height:calc(100dvh - 36px); overflow:auto; overscroll-behavior:contain; padding:0; background:var(--rv-surface); color:var(--rv-text); }
+.rv-page .rv-modal-header { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:20px 24px; border-bottom:1px solid var(--rv-border); }
+.rv-page .rv-modal-header h2 { margin:0 0 4px; font-size:1.45rem; }
+.rv-page .rv-modal-header p { margin:0; color:var(--rv-muted); }
+.rv-page .rv-modal-body { padding:6px 24px 22px; }
+.rv-page .rv-modal-field > label { display:block; font-size:.85rem; font-weight:700; margin:13px 0 6px; }
+.rv-page .rv-modal-field > select { width:100%; min-width:0; min-height:42px; border:1px solid var(--rv-border); border-radius:10px; background:var(--rv-surface); color:var(--rv-text); padding:8px 12px; }
+.rv-page .rv-modal-field > select:focus { outline:2px solid var(--rv-accent); outline-offset:1px; }
+.rv-page .rv-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px; align-items:start; }
+.rv-page .rv-modal-field { min-width:0; }
+.rv-page .rv-modal-body .rv-alumno-autocomplete { margin:13px 0 0; align-self:center; }
+.rv-page .rv-modal-field .rv-note { margin-bottom:0; }
+.rv-page .rv-modal-body .rv-payment-mode { margin-bottom:4px; }
+.rv-page .rv-modal-body .rv-total { margin:12px 0 4px; }
+.rv-page .rv-modal-actions { display:flex; flex-wrap:wrap; gap:9px; justify-content:flex-end; padding-top:10px; }
+.rv-page .rv-modal-actions .primary { flex:1 1 190px; }
+.rv-page .rv-select-turno { min-height:32px; padding:5px 9px; text-decoration:none; }
+body:has(.rv-modal-overlay) { overflow:hidden; }
+@@media(max-width:600px) {
+ .rv-page .rv-modal-overlay { padding:8px; }
+ .rv-page .rv-modal { max-height:calc(100dvh - 16px); }
+ .rv-page .rv-modal-header, .rv-page .rv-modal-body { padding-left:16px; padding-right:16px; }
+ .rv-page .rv-form-grid { grid-template-columns:1fr; }
+}
 </style>
 @code {
+    private string _buscarReserva = "";
+    private int _paginaReserva, _paginaPendiente;
+    private int TotalPaginasPendientes => Math.Max(1, (ReservasPendientesPago.Count + 19) / 20);
+    private int PaginaPendienteActual => Math.Clamp(_paginaPendiente, 0, TotalPaginasPendientes - 1);
+    private void ReiniciarPagina() => _paginaReserva = 0;
+    private List<ReservaVacanteItemDto> ReservasFiltradas => _reservas.Where(x => x.Bebe.Contains(_buscarReserva.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+    private int TotalPaginas => Math.Max(1, (ReservasFiltradas.Count + 19) / 20);
+    private int PaginaActual => Math.Clamp(_paginaReserva, 0, TotalPaginas - 1);
+
     private sealed record CicloItem(Guid Id,int Anio,DateOnly Desde);
     private sealed record BebeItem(Guid Id,string Nombre);
     private sealed record TurnoItem(Guid Id,Guid CicloId,Guid NivelId,string Nombre,DiaSemana Dia,TimeOnly Hora,int Cupo);
@@ -764,11 +862,29 @@
     private int CuposLibres(Guid turnoId) =>
         _disponibilidad.FirstOrDefault(x => x.TurnoId == turnoId)?.Disponibles ?? 0;
 
+    private bool _modalReserva;
+    private void AbrirNuevaReserva()
+    {
+        if (_guardando) return;
+        _bebeId = ""; _nivelReservaId = ""; _turnoId = ""; _cuentaId = "";
+        _modoReserva = "pagar"; _medioPago = MedioPago.Transferencia; _error = null;
+        _modalReserva = true;
+    }
+    private void CerrarNuevaReserva()
+    {
+        if (_guardando) return;
+        _modalReserva = false; _error = null;
+    }
+    private void TeclaModal(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape") CerrarNuevaReserva();
+    }
     private void ElegirTurno(Guid turnoId)
     {
 
         var turno = _turnos.FirstOrDefault(x => x.Id == turnoId && x.CicloId.ToString() == _cicloId);
         if (turno is null) return;
+        AbrirNuevaReserva();
         _nivelReservaId = turno.NivelId.ToString();
         _turnoId = turnoId.ToString();
         _error = null;
@@ -817,6 +933,7 @@
     }
 
     private async Task RegistrarAsync(){
+        if (_guardando) return;
         _guardando=true;_mensaje=null;_error=null;
         try{
             if(!Guid.TryParse(_cicloId,out var ciclo)) throw new InvalidOperationException("Elegí un ciclo futuro.");
@@ -835,6 +952,7 @@
                 ? "Reserva de vacante y anticipo registrados correctamente."
                 : "Lugar guardado correctamente. El pago quedó pendiente y el cupo está ocupado.";
             _bebeId="";_turnoId="";_cuentaId="";
+            _modalReserva = false;
             await CargarAsync();
         }catch(Exception ex){_error=ex.Message;}
         finally{_guardando=false;}

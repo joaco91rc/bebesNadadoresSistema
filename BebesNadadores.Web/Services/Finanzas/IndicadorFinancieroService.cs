@@ -121,7 +121,6 @@ public sealed class IndicadorFinancieroService(
             var cantidad = vencidas.Length;
             var saldo = vencidas.Sum(g => g.Sum(x => Math.Max(0m, x.Importe - x.Pagado)));
             var pendientesActuales = pendientes.Where(x => x.Periodo == periodoActual).ToArray();
-            var periodosAdeudados = pendientes.Select(x => x.Periodo).Distinct().Count();
 
             // La incertidumbre histórica no oculta un saldo real conocido.
             // Conservamos el indicador de revisión por separado para los filtros
@@ -143,10 +142,10 @@ public sealed class IndicadorFinancieroService(
             }
 
             var avisoRevision = requiereRevision ? " También existen períodos históricos sin conciliar." : "";
-            if (periodosAdeudados >= 2)
+            if (cantidad >= 2)
             {
                 resultado[id] = new(IndicadorFinancieroTipo.DebeVarias, cantidad, saldo,
-                    $"{periodosAdeudados} períodos con saldo pendiente; {cantidad} vencido(s)." + avisoRevision, requiereRevision);
+                    $"{cantidad} períodos vencidos con saldo pendiente." + avisoRevision, requiereRevision);
             }
             else if (cantidad == 1)
             {

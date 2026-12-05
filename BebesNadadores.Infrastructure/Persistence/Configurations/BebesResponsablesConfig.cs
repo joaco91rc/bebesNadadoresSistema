@@ -21,6 +21,7 @@ public class BebeConfig : IEntityTypeConfiguration<Bebe>
         builder.Property(x => x.PermanecioHospitalMasDe5Dias);
         builder.Property(x => x.RecibeTratamiento);
 
+        builder.HasOne<CuentaBancaria>().WithMany().HasForeignKey(x => x.CuentaTransferenciaId).OnDelete(DeleteBehavior.SetNull);
         builder.HasIndex(x => x.Dni).IsUnique();
         builder.HasIndex(x => new { x.Estado, x.Apellido, x.Nombre });
 

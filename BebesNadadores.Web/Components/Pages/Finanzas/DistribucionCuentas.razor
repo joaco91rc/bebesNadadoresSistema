@@ -1,0 +1,99 @@
+@page "/bancos/distribucion"
+@attribute [Authorize(Policy = PoliticasSistema.GestionCaja)]
+@using BebesNadadores.Domain.Enums
+@using BebesNadadores.Infrastructure.Persistence
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<AppDbContext> Factory
+@inject PermisosUsuario Permisos
+
+<PageTitle>Distribución de cuentas</PageTitle>
+
+<div class="dist-page">
+    <section class="dist-head">
+        <div>
+            <span class="dist-kicker">FINANZAS · DISTRIBUCIÓN</span>
+            <h1>Alias y cuentas asignadas a las familias</h1>
+            <p>Desde acá podés ver qué bebés transfieren a cada alias, detectar los que quedaron sin asignar y moverlos en lote a otra cuenta.</p>
+        </div>
+        <div class="dist-head-actions">
+            <a class="dist-btn secondary" href="/bancos">Volver a bancos</a>
+            <a class="dist-btn secondary" href="/pagos">Ir a pagos</a>
+        </div>
+    </section>
+
+    <section class="dist-card dist-filters">
+        <label>
+            <span>Filtrar por cuenta</span>
+            <select @bind="_filtro">
+                <option value="">Todas</option>
+                <option value="sin">Sin asignar</option>
+                @foreach(var c in _cuentas){<option value="@c.Id">@c.Nombre · @c.Alias</option>}
+            </select>
+        </label>
+        <label>
+            <span>Buscar bebé</span>
+            <input type="search" placeholder="Nombre o apellido" @bind="_buscar" @bind:event="oninput" />
+        </label>
+        <label>
+            <span>Mover seleccionados a</span>
+            <select @bind="_destino">
+                <option value="">Sin asignar</option>
+                @foreach(var c in _cuentas.Where(x=>x.Activa)){<option value="@c.Id">@c.Nombre · @c.Alias</option>}
+            </select>
+        </label>
+        <div class="dist-actions-box">
+            <button type="button" class="dist-btn primary" disabled="@(_ocupado || _seleccion.Count == 0)" @onclick="GuardarAsync">
+                Reasignar seleccionados (@_seleccion.Count)
+            </button>
+            <small>@Visibles.Count() bebés visibles</small>
+        </div>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(_mensaje))
+    {
+        <div class="dist-message">@_mensaje</div>
+    }
+
+    <section class="dist-card">
+        <div class="dist-table-wrap">
+            <table class="dist-table">
+                <thead>
+                    <tr>
+                        <th style="width:56px">Sel.</th>
+                        <th>Bebé</th>
+                        <th>Cuenta actual</th>
+                    </tr>
+                </thead>
+                <tbody>
+                @foreach(var b in Visibles){
+                    <tr @key="b.Id">
+                        <td>
+                            <input type="checkbox" checked="@_seleccion.Contains(b.Id)" @onchange="e=>Seleccionar(b.Id,e)" />
+                        </td>
+                        <td>
+                            <a class="dist-bebe-link" href="@($"/clientes/{b.Id}")">@b.Apellido, @b.Nombre</a>
+                        </td>
+                        <td>
+                            <span class="dist-pill">@(_cuentas.FirstOrDefault(c=>c.Id==b.CuentaTransferenciaId)?.Alias ?? "Sin alias asignado")</span>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name="bebe")] public Guid? BebeId {get;set;}
+    private List<BebesNadadores.Domain.Entities.Bebe> _bebes = [];
+    private List<BebesNadadores.Domain.Entities.CuentaBancaria> _cuentas = [];
+    private HashSet<Guid> _seleccion = [];
+    private string _filtro="", _buscar="", _destino="", _mensaje="";
+    private bool _ocupado;
+    private IEnumerable<BebesNadadores.Domain.Entities.Bebe> Visibles => _bebes.Where(b=>(!BebeId.HasValue || b.Id==BebeId) && (_filtro=="" || (_filtro=="sin" ? !b.CuentaTransferenciaId.HasValue : b.CuentaTransferenciaId.ToString()==_filtro)) && ($"{b.Apellido} {b.Nombre}".Contains(_buscar,StringComparison.OrdinalIgnoreCase) || $"{b.Nombre} {b.Apellido}".Contains(_buscar,StringComparison.OrdinalIgnoreCase)));
+    protected override async Task OnParametersSetAsync(){ _seleccion.Clear(); await CargarAsync(); if(BebeId.HasValue && _bebes.Any(b=>b.Id==BebeId)) _seleccion.Add(BebeId.Value); }
+    private async Task CargarAsync(){await using var db=await Factory.CreateDbContextAsync(); _bebes=await db.Bebes.AsNoTracking().Where(b=>b.Estado==EstadoBebe.Activo).OrderBy(b=>b.Apellido).ThenBy(b=>b.Nombre).ToListAsync(); _cuentas=await db.CuentasBancarias.AsNoTracking().OrderBy(c=>c.Nombre).ToListAsync();}
+    private void Seleccionar(Guid id,ChangeEventArgs e){if(e.Value is true)_seleccion.Add(id);else _seleccion.Remove(id);}
+    private async Task GuardarAsync(){if(_ocupado)return; _ocupado=true; try{await Permisos.ExigirAsync(PoliticasSistema.GestionCaja); await using var db=await Factory.CreateDbContextAsync(); Guid? destino=Guid.TryParse(_destino,out var id)?id:null; if(destino.HasValue && !await db.CuentasBancarias.AnyAsync(c=>c.Id==destino && c.Activa))throw new InvalidOperationException("Cuenta no disponible"); var ids=_seleccion.ToArray(); var cantidad=await db.Bebes.Where(b=>ids.Contains(b.Id) && b.Estado==EstadoBebe.Activo).ExecuteUpdateAsync(s=>s.SetProperty(b=>b.CuentaTransferenciaId,destino)); _seleccion.Clear(); await CargarAsync(); _mensaje=$"{cantidad} bebés actualizados. Avisale a las familias el nuevo alias.";}catch(Exception ex){_mensaje=ex.Message;}finally{_ocupado=false;}}
+}

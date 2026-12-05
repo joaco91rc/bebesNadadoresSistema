@@ -1,0 +1,58 @@
+@using BebesNadadores.Infrastructure.Persistence
+@using Microsoft.EntityFrameworkCore
+@using BebesNadadores.Domain.Common
+@inject IDbContextFactory<AppDbContext> Factory
+@inject PermisosUsuario Permisos
+
+@using BebesNadadores.Web.Components.Shared.Utils
+
+<section class="beca-panel" aria-label="Beca de la inscripción">
+    <div class="beca-head">
+        <div class="beca-heading">
+            <div class="beca-icon"><MudIcon Icon="@Icons.Material.Filled.School" Size="Size.Medium" /></div>
+            <div><span class="beca-kicker">BENEFICIOS</span><h3>Beca de la inscripción</h3><p>Se aplica sobre la tarifa neta de otros descuentos, solo en cuotas nuevas.</p></div>
+        </div>
+        <label class="beca-switch">
+            <input type="checkbox" @bind="_activa" disabled="@(_ocupado || !_cargado)" />
+            <span class="beca-track" aria-hidden="true"></span><strong>@(_activa ? "Beca activa" : "Sin beca activa")</strong>
+        </label>
+    </div>
+    <div class="beca-grid">
+        <div class="beca-percent @(CamposBloqueados ? "is-disabled" : "")">
+            <div class="beca-percent-head"><label for="beca-porcentaje">Porcentaje de beca</label><output for="beca-porcentaje">@_porcentaje<span>%</span></output></div>
+            <input id="beca-porcentaje" class="beca-range" type="range" min="0" max="100" step="1" style="@Relleno" @bind="_porcentaje" @bind:event="oninput" disabled="@CamposBloqueados" />
+            <div class="beca-scale"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+            <div class="beca-presets">
+                @foreach (var pct in new[] { 25, 50, 75, 100 })
+                {
+                    <button type="button" class="@(_porcentaje == pct ? "selected" : "")" disabled="@CamposBloqueados" @onclick="() => _porcentaje = pct">@pct%</button>
+                }
+            </div>
+        </div>
+        <div class="beca-dates">
+            <div class="beca-field"><span>Mes inicial</span><BnDatePicker @bind-Value="MesInicial" SoloMes="true" Disabled="@CamposBloqueados" /></div>
+            <div class="beca-field"><span>Mes final (opcional)</span><BnNullableDatePicker @bind-Value="_hasta" SoloMes="true" Disabled="@CamposBloqueados" /></div>
+            <div class="beca-field full"><label for="beca-motivo">Motivo</label><input id="beca-motivo" maxlength="300" @bind="_motivo" disabled="@CamposBloqueados" placeholder="Ej.: beca institucional" /></div>
+        </div>
+    </div>
+    <div class="beca-actions">
+        <div class="beca-note"><MudIcon Icon="@Icons.Material.Filled.Info" Size="Size.Small" /><span>No modifica cuotas ya generadas. Sin mes final, continúa vigente hasta desactivarla.</span></div>
+        <button type="button" class="beca-save" disabled="@(_ocupado || !_cargado)" @onclick="GuardarAsync"><MudIcon Icon="@Icons.Material.Filled.Save" Size="Size.Small" />@(_ocupado ? "Guardando..." : "Guardar beca")</button>
+    </div>
+    @if (!string.IsNullOrWhiteSpace(_mensaje)) { <p class="beca-message" role="status">@_mensaje</p> }
+</section>
+
+@code {
+    [Parameter] public Guid InscripcionId {get;set;}
+    [Parameter] public Guid BebeId {get;set;}
+    private bool _activa, _ocupado, _cargado;
+    private int _porcentaje;
+    private DateOnly? _desde, _hasta;
+    private string? _motivo;
+    private string _mensaje="";
+    private DateOnly MesInicial { get => _desde ?? FechaArgentina.Hoy; set => _desde = value; }
+    private bool CamposBloqueados => _ocupado || !_cargado || !_activa;
+    private string Relleno => $"--beca-fill:{Math.Clamp(_porcentaje, 0, 100)}%";
+    protected override async Task OnParametersSetAsync(){_cargado=false; _mensaje=""; try{await Permisos.ExigirAsync(PoliticasSistema.GestionAdministrativa); await using var db=await Factory.CreateDbContextAsync(); var x=await db.Inscripciones.AsNoTracking().SingleAsync(x=>x.Id==InscripcionId && x.BebeId==BebeId); _activa=x.BecaActiva;_porcentaje=x.BecaPorcentaje;_desde=x.BecaDesde??new DateOnly(FechaArgentina.Hoy.Year,FechaArgentina.Hoy.Month,1);_hasta=x.BecaHasta;_motivo=x.BecaMotivo;_cargado=true;}catch(Exception ex){_mensaje=ex.Message;}}
+    private async Task GuardarAsync(){if(_ocupado || !_cargado)return; _ocupado=true;try{await Permisos.ExigirAsync(PoliticasSistema.GestionAdministrativa); if(_activa && (_porcentaje is < 1 or > 100 || !_desde.HasValue || string.IsNullOrWhiteSpace(_motivo)))throw new InvalidOperationException("Indicá un porcentaje entre 1 y 100, fecha de inicio y motivo."); DateOnly? desde=_desde is {} d?new DateOnly(d.Year,d.Month,1):null; DateOnly? hasta=_hasta is {} h?new DateOnly(h.Year,h.Month,1):null; if(desde.HasValue && hasta.HasValue && hasta.Value<desde.Value)throw new InvalidOperationException("El mes final no puede ser anterior al inicial."); if((_motivo?.Length??0)>300)throw new InvalidOperationException("Motivo demasiado largo.");await using var db=await Factory.CreateDbContextAsync();var x=await db.Inscripciones.SingleAsync(x=>x.Id==InscripcionId && x.BebeId==BebeId);x.BecaActiva=_activa;x.BecaPorcentaje=_porcentaje;x.BecaDesde=desde;x.BecaHasta=hasta;x.BecaMotivo=_motivo?.Trim();await db.SaveChangesAsync();_mensaje="Beca guardada. Las cuotas ya generadas no fueron modificadas.";}catch(Exception ex){_mensaje=ex.Message;}finally{_ocupado=false;}}
+}
