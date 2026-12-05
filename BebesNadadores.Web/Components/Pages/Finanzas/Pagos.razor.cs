@@ -1396,7 +1396,7 @@ protected async Task LimpiarBusquedaAsync()
                 resultado.SaldoAFavor > 0
 
                     ? $"Pago registrado correctamente. " +
-                      $"Quedó un saldo a favor de " +
+                      $"Quedó un importe sin imputar para revisión de " +
                       $"{FormatearMoneda(resultado.SaldoAFavor)}."
 
                     : "Pago registrado correctamente.";
@@ -1485,8 +1485,8 @@ protected async Task LimpiarBusquedaAsync()
                 Aviso:
                     (cuota.ImportePagado > 0
                         ? "La cuota deja de cobrarse y no vuelve a generarse. Lo ya pagado " +
-                          $"({FormatearMoneda(cuota.ImportePagado)}) queda como saldo a favor " +
-                          "y se aplica a otras cuotas pendientes. "
+                          $"({FormatearMoneda(cuota.ImportePagado)}) queda sin imputar para revisión " +
+                          "y no se aplica automáticamente a otras cuotas. "
                         : "La cuota deja de cobrarse y no vuelve a generarse. ") +
                     "No registra ningún movimiento en caja ni en banco. " +
                     "Si lo que querés es devolver o corregir un cobro, anulá el PAGO " +
@@ -1509,7 +1509,7 @@ protected async Task LimpiarBusquedaAsync()
                 Importe: cuota.Importe,
                 Aviso:
                     "La cuota vuelve a cobrarse: queda Pendiente o Vencida según su " +
-                    "vencimiento. Si el bebé tiene saldo a favor, se aplica solo. " +
+                    "vencimiento. Los importes sin imputar no se aplican automáticamente. " +
                     "No registra movimientos en caja ni en banco. " +
                     "Queda registrado quién la reactivó, cuándo y por qué.");
     }

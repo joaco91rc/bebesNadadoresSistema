@@ -1241,7 +1241,6 @@ var deuda =
             .Include(x => x.CicloLectivo)
             .Where(x => x.BebeId == bebeId && x.Estado != EstadoReservaVacanteCiclo.Cancelada)
             .ToListAsync(ct);
-        var pagosReservaIds = reservasCiclo.Select(x => x.PagoId).ToHashSet();
         var hoyArgentina = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
 
         foreach (var reserva in reservasCiclo)
@@ -1281,151 +1280,9 @@ var deuda =
                 reserva.Estado = EstadoReservaVacanteCiclo.Aplicada;
         }
 
-        foreach (var pago in pagos.Where(x => !pagosReservaIds.Contains(x.Id)))
-
-        {
-
-            var disponible =
-
-                pago.Importe -
-
-                pago.Imputaciones.Sum(x =>
-
-                    x.Importe);
-
-
-            if (disponible <= 0)
-
-                continue;
-
-
-            foreach (var cuota in cuotas)
-
-            {
-
-                if (disponible <= 0)
-
-                    break;
-
-
-                var saldoCuota =
-
-                    ObtenerSaldoCuota(
-
-                        cuota);
-
-
-                if (saldoCuota <= 0)
-
-                    continue;
-
-
-                var aplicar =
-
-                    Math.Min(
-
-                        disponible,
-
-                        saldoCuota);
-
-
-                var imputacionExistente =
-
-                    pago.Imputaciones
-
-                        .FirstOrDefault(x =>
-
-                            x.CuotaId ==
-
-                                cuota.Id);
-
-
-                if (imputacionExistente is not null)
-
-                {
-
-                    imputacionExistente.Importe +=
-
-                        aplicar;
-
-                }
-
-                else
-
-                {
-
-                    var nuevaImputacion =
-
-                        new ImputacionPago
-
-                        {
-
-                            PagoId =
-
-                                pago.Id,
-
-
-                            Pago =
-
-                                pago,
-
-
-                            CuotaId =
-
-                                cuota.Id,
-
-
-                            Cuota =
-
-                                cuota,
-
-
-                            Importe =
-
-                                aplicar
-
-                        };
-
-
-                    db.ImputacionesPago.Add(
-
-                        nuevaImputacion);
-
-
-                    /*
-                     * EF ya hace el fix-up de navegaciones al
-                     * agregar; evitamos duplicarla en memoria
-                     * (contaba doble y marcaba "Pagada").
-                     */
-                    AgregarSiFalta(
-
-                        pago.Imputaciones,
-
-                        nuevaImputacion);
-
-
-                    AgregarSiFalta(
-
-                        cuota.Imputaciones,
-
-                        nuevaImputacion);
-
-                }
-
-
-                disponible -=
-
-                    aplicar;
-
-
-                ActualizarEstadoCuota(
-
-                    cuota);
-
-            }
-
-        }
-
+        // Los importes sin imputar no son crédito reutilizable.
+        // Se conservan para auditoría; sólo los anticipos de reservas
+        // explícitas pueden aplicarse automáticamente a su propio ciclo.
 
         await db.SaveChangesAsync(
 

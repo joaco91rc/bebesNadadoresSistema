@@ -451,10 +451,10 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                         <article class="credit">
                             <div class="account-kpi-label">
                                 <MudIcon Icon="@Icons.Material.Filled.AccountBalanceWallet" Size="Size.Small" />
-                                <span>Saldo a favor</span>
+                                <span>Sin imputar · revisar</span>
                             </div>
                             <strong>@FormatearMoneda(_cuenta.SaldoAFavor)</strong>
-                            <small>Dinero aún no imputado</small>
+                            <small>No disponible para otras cuotas</small>
                         </article>
 
                     </section>
@@ -783,7 +783,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                                                 <div class="payment-credit">
 
                                                     <small>
-                                                        A favor
+                                                        Sin imputar
                                                     </small>
 
                                                     <span>
@@ -1189,7 +1189,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                                 <option value="@cuota.Id">@FormatearPeriodo(cuota.Periodo) — saldo @FormatearMoneda(cuota.Saldo)</option>
                             }
                         </select>
-                        <small>Elegí un mes específico para pagos adelantados. Si hay excedente, queda como saldo a favor.</small>
+                        <small>Elegí un mes específico para pagos adelantados. Si hay excedente, queda sin imputar para revisión administrativa.</small>
                     </div>
 
                     <div class="form-field amount-field">
@@ -1569,7 +1569,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                             <div class="@(_preview.SaldoAFavor > 0 ? "credit" : "")">
 
                                 <span>
-                                    Saldo a favor
+                                    Sin imputar
                                 </span>
 
                                 <strong>
@@ -1596,7 +1596,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                                         @FormatearMoneda(
                                             _preview.SaldoAFavor)
                                     </strong>
-                                    quedará como saldo a favor.
+                                    quedará sin imputar para revisión; no se aplicará automáticamente.
                                 </span>
 
                             </div>
@@ -1787,7 +1787,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
     // Saldo de todas las cuotas, hayan vencido o no. No confundir con mora.
     private decimal SaldoTotalCuenta => (_cuenta?.Cuotas
         .Where(x => x.Estado != EstadoCuota.Anulada)
-        .Sum(x => x.Saldo) ?? 0m) - (_cuenta?.SaldoAFavor ?? 0m);
+        .Sum(x => x.Saldo) ?? 0m);
 }
 
 <style>
