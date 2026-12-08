@@ -9671,3 +9671,10 @@
     background: rgba(48,184,239,.06);
     font-weight:700;
 }
+
+/* Cuenta corriente individual dentro del legajo. */
+.payments-in-profile { width:100%; max-width:none; padding:0 0 12px; min-width:0; }
+.payments-in-profile .payments-layout { grid-template-columns:minmax(0,1fr); }
+.payments-in-profile .account-panel { min-width:0; }
+.payments-in-profile .payments-header { margin-bottom:12px; }
+.payments-in-profile .payments-header h1 { font-size:24px; }

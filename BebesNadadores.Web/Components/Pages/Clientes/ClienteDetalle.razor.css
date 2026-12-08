@@ -713,7 +713,7 @@ text-decoration: none;
     display: grid;
 
     grid-template-columns:
-        repeat(4, 1fr);
+        repeat(4, minmax(0, 1fr));
 
     gap: 9px;
 }
@@ -726,16 +726,12 @@ text-decoration: none;
 
     display: grid;
 
-    grid-template-columns:
-        39px
-        1fr;
-
-    grid-template-rows:
-        auto
-        auto
-        auto;
-
+    grid-template-columns: 39px minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr;
+    align-content: start;
+    min-width: 0;
     column-gap: 10px;
+    row-gap: 3px;
 
     border:
         1px solid
@@ -2414,8 +2410,7 @@ text-decoration: none;
 @media (max-width: 1150px) {
 
     .summary-grid {
-        grid-template-columns:
-            repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
 
@@ -2604,3 +2599,97 @@ text-decoration: none;
 .profile-deactivate textarea { width:100%; min-height:42px; border:1px solid var(--mud-palette-divider); border-radius:9px; padding:9px; background:var(--mud-palette-background); color:var(--mud-palette-text-primary); font:inherit; }
 .profile-deactivate-actions { display:flex; justify-content:flex-end; gap:8px; margin:12px 0 0; }
 @media(max-width:650px) { .profile-deactivate-fields { grid-template-columns:1fr; } .hero-actions { justify-content:flex-start; } .profile-hero { padding:15px; } }
+
+/* Accesos de la ficha: modal de módulo independiente y scroll interno. */
+/* Fijar cada dato en la columna de contenido: el cuarto elemento no
+   debe caer debajo del icono por la colocacion automatica de CSS Grid. */
+.summary-kpi > span { grid-column: 2; grid-row: 1; min-width: 0; }
+.summary-kpi > strong { grid-column: 2; grid-row: 2; min-width: 0; }
+.summary-kpi > small { grid-column: 2; grid-row: 3; min-width: 0; overflow-wrap: anywhere; }
+.summary-kpi > .summary-kpi-icon { grid-column: 1; grid-row: 1 / 4; align-self: start; }
+.summary-kpi > .profile-quick-link {
+    grid-column: 2;
+    grid-row: 4;
+    justify-self: start;
+    align-self: end;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 30px;
+    margin-top: 3px;
+    padding: 4px 8px;
+    border: 1px solid color-mix(in srgb, var(--mud-palette-primary) 22%, transparent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--mud-palette-primary) 7%, transparent);
+    color: var(--mud-palette-primary);
+    font-family: var(--bn-font-title);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
+    transition: background .15s ease, border-color .15s ease;
+}
+.summary-kpi > .profile-quick-link ::deep .mud-icon-root { flex-shrink: 0; font-size: 16px; }
+.summary-kpi > .profile-quick-link:hover,
+.summary-kpi > .profile-quick-link:focus-visible {
+    background: color-mix(in srgb, var(--mud-palette-primary) 14%, transparent);
+    border-color: color-mix(in srgb, var(--mud-palette-primary) 45%, transparent);
+}
+.profile-quick-link:focus-visible, .card-link:focus-visible {
+    outline: 2px solid var(--mud-palette-primary);
+    outline-offset: -2px;
+}
+.card-link { gap: 10px; text-align: left; }
+.card-link ::deep .mud-icon-root { flex-shrink: 0; }
+.card-link:hover { background: color-mix(in srgb, var(--mud-palette-primary) 7%, transparent); }
+.absent-count { color:var(--mud-palette-error); background:color-mix(in srgb,var(--mud-palette-error) 12%,transparent); }
+.profile-modal-backdrop { position:fixed; inset:0; z-index:1150; background:rgba(7,25,39,.58); display:flex; justify-content:center; align-items:center; padding:20px; overscroll-behavior:contain; }
+.profile-modal { width:min(100%,920px); max-height:calc(100dvh - 40px); min-width:0; display:flex; flex-direction:column; background:var(--mud-palette-background); color:var(--mud-palette-text-primary); border:1px solid var(--mud-palette-divider); border-radius:18px; box-shadow:0 22px 80px rgba(0,0,0,.28); }
+.profile-modal-wide { width:min(100%,1400px); }
+.profile-modal-header { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-shrink:0; padding:18px 24px; background:var(--mud-palette-surface); border-bottom:1px solid var(--mud-palette-divider); border-radius:18px 18px 0 0; }
+.profile-modal-heading { min-width:0; }
+.profile-modal-heading > span { color:var(--mud-palette-primary); font-size:11px; font-weight:800; letter-spacing:1.3px; }
+.profile-modal-heading h2 { font-family:var(--bn-font-title); font-size:clamp(19px,2.3vw,26px); margin:2px 0; font-weight:800; }
+.profile-modal-heading p { margin:0; color:var(--mud-palette-text-secondary); font-size:14px; }
+.profile-modal-close { display:grid; place-items:center; flex:0 0 42px; height:42px; border:1px solid var(--mud-palette-divider); border-radius:10px; background:var(--mud-palette-background); color:var(--mud-palette-text-primary); cursor:pointer; }
+.profile-modal-close:hover,.profile-modal-close:focus-visible { border-color:var(--mud-palette-primary); color:var(--mud-palette-primary); }
+/* Scroll de la ficha y de los modulos embebidos, sin afectar sus paginas. */
+.profile-modal-body {
+    --profile-scroll-thumb: color-mix(in srgb, var(--mud-palette-primary) 34%, transparent);
+    --profile-scroll-hover: color-mix(in srgb, var(--mud-palette-primary) 65%, transparent);
+    flex: 1 1 auto;
+    padding: 18px 24px;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    border-radius: 0 0 17px 17px;
+}
+.profile-modal-body,
+.profile-modal-body ::deep * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--profile-scroll-thumb) transparent;
+}
+/* WebKit anterior a scrollbar-color; tambien aplica a scrolls internos. */
+.profile-modal-body::-webkit-scrollbar,
+.profile-modal-body ::deep *::-webkit-scrollbar { width: 7px; height: 7px; }
+.profile-modal-body::-webkit-scrollbar-track,
+.profile-modal-body ::deep *::-webkit-scrollbar-track { background: transparent; }
+.profile-modal-body::-webkit-scrollbar-thumb,
+.profile-modal-body ::deep *::-webkit-scrollbar-thumb { background: var(--profile-scroll-thumb); border-radius: 999px; }
+.profile-modal-body::-webkit-scrollbar-thumb:hover,
+.profile-modal-body ::deep *::-webkit-scrollbar-thumb:hover { background: var(--profile-scroll-hover); }
+.profile-modal-body::-webkit-scrollbar-corner,
+.profile-modal-body ::deep *::-webkit-scrollbar-corner { background: transparent; }
+@media (forced-colors: active) {
+    .profile-modal-body, .profile-modal-body ::deep * { scrollbar-color: auto; }
+}
+.profile-modal-body > .tab-section { margin:0; }
+@media(max-width:650px) { .profile-modal-backdrop { padding:7px; } .profile-modal { max-height:calc(100dvh - 14px); border-radius:12px; } .profile-modal-header { padding:12px; border-radius:12px 12px 0 0; } .profile-modal-body { padding:10px; border-radius:0 0 11px 11px; } }
+
+.profile-attendance-filter { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0 0 14px; color:var(--mud-palette-text-secondary); font-weight:600; }
+.profile-attendance-filter select { min-width:180px; padding:9px 12px; border:1px solid var(--mud-palette-lines-inputs); border-radius:8px; background:var(--mud-palette-surface); color:var(--mud-palette-text-primary); font:inherit; }

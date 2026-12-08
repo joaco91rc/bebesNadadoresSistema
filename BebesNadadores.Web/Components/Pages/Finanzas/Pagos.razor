@@ -26,10 +26,10 @@
 @inject NavigationManager Navigation
 @inject Microsoft.JSInterop.IJSRuntime JS
 
-<PageTitle>Pagos | Bebés Nadadores</PageTitle>
+@if (!ModoFicha) { <PageTitle>Pagos | Bebés Nadadores</PageTitle> }
 
 
-<div class="payments-page">
+<div class="payments-page @(ModoFicha ? "payments-in-profile" : "")">
 
     @* =========================================================
        HEADER
@@ -48,8 +48,7 @@
             </h1>
 
             <p>
-                Consultá deuda, cuotas e historial
-                y registrá los cobros de cada familia.
+                @(ModoFicha ? "Consultá cuotas, deuda e historial y registrá cobros de este alumno." : "Consultá deuda, cuotas e historial y registrá los cobros de cada familia.")
             </p>
 
         </div>
@@ -57,7 +56,9 @@
 
         <div class="header-actions">
 
-            <button type="button"
+            @if (!ModoFicha)
+        {
+<button type="button"
                     class="secondary-action"
                     @onclick="Volver">
 
@@ -67,6 +68,7 @@
                 Volver
 
             </button>
+        }
 
 
             <button type="button"
@@ -81,7 +83,9 @@
             </button>
 
 
-            <a href="/pagos/comprobantes/mes" class="secondary-action" data-enhance-nav="false">Descargar recibos del mes (ZIP)</a>
+            @if (!ModoFicha)
+        {
+<a href="/pagos/comprobantes/mes" class="secondary-action" data-enhance-nav="false">Descargar recibos del mes (ZIP)</a>
             <AuthorizeView Policy="@PoliticasSistema.SoloAdministrador">
 
     <Authorized>
@@ -99,6 +103,7 @@
     </Authorized>
 
 </AuthorizeView>
+        }
 
         </div>
 
@@ -167,7 +172,9 @@
                COLUMNA IZQUIERDA
                ================================================= *@
 
-            <aside class="families-panel">
+            @if (!ModoFicha)
+        {
+<aside class="families-panel">
 
                 <div class="families-header">
 
@@ -302,6 +309,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                 </div>
 
             </aside>
+        }
 
 
             @* =================================================
@@ -392,7 +400,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                 {
                     <button type="button" class="secondary-action" disabled="@_confirmandoRevision" @onclick="ConfirmarRevisionOperativaAsync">Quitar marca Revisar</button>
                 }
-                <button type="button" class="secondary-action" @onclick="AbrirFichaOperativaAsync">Ficha y asistencia</button>
+                @if (!ModoFicha) { <button type="button" class="secondary-action" @onclick="AbrirFichaOperativaAsync">Ficha y asistencia</button> }
                 <button type="button" class="secondary-action" @onclick="AbrirAdelanto">
                     <MudIcon Icon="@Icons.Material.Filled.Event" Size="Size.Small" /> Adelantar cuotas
                 </button>
@@ -815,14 +823,17 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                                                     }
                                                     @if (!pago.Anulado)
                                                     {
-                                                        <button type="button" class="receipt-share payment-icon-action"
+                                                        @if (!ModoFicha)
+                                                        {
+<button type="button" class="receipt-share payment-icon-action"
                                                                 title="Abrir ficha del bebé" aria-label="Abrir ficha del bebé"
                                                                 @onclick="AbrirFichaOperativaAsync">
                                                             <MudIcon Icon="@Icons.Material.Filled.AssignmentInd" Size="Size.Medium" />
                                                         </button>
+                                                        }
                                                         <a class="receipt-download payment-icon-action"
                                                            href="@($"/pagos/comprobante/{pago.Id:D}")"
-                                                           data-enhance-nav="false"
+                                                           target="@(ModoFicha ? "_blank" : null)" rel="noopener" data-enhance-nav="false"
                                                            title="Descargar comprobante de pago en PDF"
                                                            aria-label="Descargar comprobante de pago en PDF">
                                                             <MudIcon Icon="@Icons.Material.Filled.PictureAsPdf" Size="Size.Medium" />
@@ -1353,13 +1364,20 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                                     </div>
 
 
-                                    <button type="button"
+                                    @if (ModoFicha)
+                                    {
+                                        <a class="route-action" href="/caja" target="_blank" rel="noopener">Abrir Caja en otra pestaña</a>
+                                    }
+                                    else
+                                    {
+<button type="button"
                                             class="route-action"
                                             @onclick="IrACaja">
 
                                         Ir a Caja
 
                                     </button>
+                                    }
                                 }
 
                             </div>
@@ -1395,7 +1413,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                                                 <strong>Control de transferencia</strong>
                                                 <p>Alias esperado: <strong>@CuentaEsperadaTexto</strong></p>
                                             </div>
-                                            <a class="transfer-check-link" href="@($"/bancos/distribucion?bebe={_pagoForm.BebeId}")">Gestionar alias</a>
+                                            <a class="transfer-check-link" href="@($"/bancos/distribucion?bebe={_pagoForm.BebeId}")" target="@(ModoFicha ? "_blank" : null)" rel="noopener">Gestionar alias</a>
                                         </div>
                                     }
                                     <select @bind="_pagoForm.CuentaBancariaId" @bind:after="() => _confirmarCuentaDistinta = false">

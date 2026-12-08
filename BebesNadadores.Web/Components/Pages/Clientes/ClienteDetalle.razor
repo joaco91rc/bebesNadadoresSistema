@@ -60,7 +60,7 @@ else if (!string.IsNullOrWhiteSpace(_error))
 }
 else if (_legajo is not null)
 {
-    <div class="legajo-page">
+    <div class="legajo-page" inert="@(_consulta is not null)">
 
         @* =====================================================
            HEADER
@@ -283,7 +283,7 @@ else if (_legajo is not null)
             </button>
 
 
-            <button class="@TabCss(TabLegajo.Asistencia)" @onclick="() => _tab = TabLegajo.Asistencia">
+            <button class="@TabCss(TabLegajo.Asistencia)" @onclick="() => AbrirConsulta(TabLegajo.Asistencia)">
 
                 <MudIcon Icon="@Icons.Material.Filled.FactCheck" Size="Size.Small" />
 
@@ -292,7 +292,7 @@ else if (_legajo is not null)
             </button>
 
 
-            <button class="@TabCss(TabLegajo.Recuperos)" @onclick="() => _tab = TabLegajo.Recuperos">
+            <button class="@TabCss(TabLegajo.Recuperos)" @onclick="() => AbrirConsulta(TabLegajo.Recuperos)">
 
                 <MudIcon Icon="@Icons.Material.Filled.Autorenew" Size="Size.Small" />
 
@@ -308,7 +308,7 @@ else if (_legajo is not null)
             </button>
 
 
-            <button class="@TabCss(TabLegajo.Pagos)" @onclick="() => _tab = TabLegajo.Pagos">
+            <button class="@TabCss(TabLegajo.Pagos)" @onclick="() => AbrirConsulta(TabLegajo.Pagos)">
 
                 <MudIcon Icon="@Icons.Material.Filled.Payments" Size="Size.Small" />
 
@@ -316,6 +316,14 @@ else if (_legajo is not null)
 
             </button>
 
+            <AuthorizeView Policy="@PoliticasSistema.GestionAdministrativa">
+                <Authorized>
+                    <button type="button" class="@TabCss(TabLegajo.Ausencias)" @onclick="() => AbrirConsulta(TabLegajo.Ausencias)">
+                        <MudIcon Icon="@Icons.Material.Filled.EventBusy" Size="Size.Small" /> Sin aviso
+                        @if (AusenciasSinAvisoRecientes > 0) { <span class="tab-count absent-count">@AusenciasSinAvisoRecientes</span> }
+                    </button>
+                </Authorized>
+            </AuthorizeView>
         </nav>
 
 
@@ -434,6 +442,7 @@ else if (_legajo is not null)
                     <small>
                         @RecuperosPorVencer próximos a vencer
                     </small>
+                    <button type="button" class="profile-quick-link" @onclick="() => AbrirConsulta(TabLegajo.Recuperos)">Ver recuperos <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" /></button>
 
                 </article>
 
@@ -458,6 +467,7 @@ else if (_legajo is not null)
                     <small>
                         @_legajo.Pagos.Count movimientos registrados
                     </small>
+                    <button type="button" class="profile-quick-link" @onclick="() => AbrirConsulta(TabLegajo.Pagos)">Ver pagos <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" /></button>
 
                 </article>
 
@@ -599,14 +609,21 @@ else if (_legajo is not null)
                         </div>
 
 
-                        <button type="button" class="card-link" @onclick="() => _tab = TabLegajo.Asistencia">
+                        <button type="button" class="card-link" @onclick="() => AbrirConsulta(TabLegajo.Asistencia)">
 
-                            Ver historial completo
+                            Ver asistencias
 
                             <MudIcon Icon="@Icons.Material.Filled.ArrowForward" Size="Size.Small" />
 
                         </button>
-
+                        <AuthorizeView Policy="@PoliticasSistema.GestionAdministrativa">
+                            <Authorized>
+                                <button type="button" class="card-link" @onclick="() => AbrirConsulta(TabLegajo.Ausencias)">
+                                    Ausencias sin aviso (@AusenciasSinAvisoRecientes en 90 días)
+                                    <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" />
+                                </button>
+                            </Authorized>
+                        </AuthorizeView>
                     </article>
 
                 </div>
@@ -1461,9 +1478,25 @@ else if (_legajo is not null)
            ASISTENCIA
            ===================================================== *@
 
-        @if (_tab == TabLegajo.Asistencia)
-        {
-            <section class="tab-section">
+    </div>
+
+    @if (_consulta is not null)
+    {
+        <div class="profile-modal-backdrop">
+            <section class="profile-modal @(_consulta is TabLegajo.Pagos or TabLegajo.Recuperos ? "profile-modal-wide" : "")" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" @onkeydown="TeclaConsultaAsync">
+                <header class="profile-modal-header">
+                    <div class="profile-modal-heading">
+                        <span>LEGAJO INDIVIDUAL</span>
+                        <h2 id="profile-modal-title">@TituloConsulta</h2>
+                        <p>@_legajo.NombreCompleto</p>
+                    </div>
+                    <button type="button" class="profile-modal-close" @ref="_cerrarConsultaRef" @onclick="CerrarConsultaAsync" title="Cerrar y volver a la ficha" aria-label="Cerrar consulta"><MudIcon Icon="@Icons.Material.Filled.Close" /></button>
+                </header>
+                <div class="profile-modal-body">
+                    @switch (_consulta)
+                    {
+                        case TabLegajo.Asistencia:
+                            <section class="tab-section">
 
                 <div class="tab-heading">
 
@@ -1513,13 +1546,22 @@ else if (_legajo is not null)
                 </div>
 
 
+                <div class="profile-attendance-filter">
+                    <label for="profile-attendance-state">Estado</label>
+                    <select id="profile-attendance-state" @bind="_estadoConsultaAsistencia">
+                        <option value="">Todos los estados</option>
+                        @foreach (var estado in Enum.GetValues<EstadoAsistencia>())
+                        {
+                            <option value="@estado.ToString()">@EstadoAsistenciaTexto(estado)</option>
+                        }
+                    </select>
+                </div>
                 <div class="history-list">
+                    @if (!AsistenciasConsulta.Any()) { <p>No hay asistencias para el filtro seleccionado en los últimos 90 días.</p> }
 
-                    @foreach (var asistencia in
-                        _legajo.Asistencias)
+                    @foreach (var asistencia in AsistenciasConsulta)
                     {
-                        <article class="history-row clickable" @onclick="() => AbrirAsistencia(
-                            asistencia.SesionClaseId)">
+                        <article class="history-row">
 
                             <div class="history-date">
 
@@ -1576,16 +1618,11 @@ else if (_legajo is not null)
                 </div>
 
             </section>
-        }
-
-
-        @* =====================================================
-           RECUPEROS
-           ===================================================== *@
-
-        @if (_tab == TabLegajo.Recuperos)
-        {
-            <section class="tab-section">
+                            break;
+                        case TabLegajo.Recuperos:
+                            <AuthorizeView Policy="@PoliticasSistema.GestionAdministrativa">
+                                <Authorized><BebesNadadores.Web.Components.Pages.Recuperos.Recuperos @key="BebeId" BebeFichaId="BebeId" @ref="_recuperosConsulta" /></Authorized>
+                                <NotAuthorized><section class="tab-section">
 
                 <div class="tab-heading">
 
@@ -1706,17 +1743,13 @@ else if (_legajo is not null)
 
                 </div>
 
-            </section>
-        }
-
-
-        @* =====================================================
-           PAGOS
-           ===================================================== *@
-
-        @if (_tab == TabLegajo.Pagos)
-        {
-            <section class="tab-section">
+            </section></NotAuthorized>
+                            </AuthorizeView>
+                            break;
+                        case TabLegajo.Pagos:
+                            <AuthorizeView Policy="@PoliticasSistema.GestionCaja">
+                                <Authorized><BebesNadadores.Web.Components.Pages.Finanzas.Pagos @key="BebeId" BebeFichaId="BebeId" @ref="_pagosConsulta" /></Authorized>
+                                <NotAuthorized><section class="tab-section">
 
                 <div class="tab-heading">
 
@@ -1814,14 +1847,71 @@ else if (_legajo is not null)
                     </div>
                 }
 
+            </section></NotAuthorized>
+                            </AuthorizeView>
+                            break;
+                        case TabLegajo.Ausencias:
+                            <AuthorizeView Policy="@PoliticasSistema.GestionAdministrativa">
+                                <Authorized><BebesNadadores.Web.Components.Pages.Asistencia.AusenciasSinAviso @key="BebeId" BebeFichaId="BebeId" @ref="_ausenciasConsulta" /></Authorized>
+                                <NotAuthorized><p>No tenés permiso para consultar este módulo.</p></NotAuthorized>
+                            </AuthorizeView>
+                            break;
+                    }
+                </div>
             </section>
-        }
+        </div>
+    }
 
-    </div>
 }
 
 
 @code {
+    private TabLegajo? _consulta;
+    private string _estadoConsultaAsistencia = "";
+    private IEnumerable<AsistenciaLegajoDto> AsistenciasConsulta => (_legajo?.Asistencias ?? Array.Empty<AsistenciaLegajoDto>())
+        .Where(x => string.IsNullOrEmpty(_estadoConsultaAsistencia) || x.Estado.ToString() == _estadoConsultaAsistencia);
+    private BebesNadadores.Web.Components.Pages.Finanzas.Pagos? _pagosConsulta;
+    private BebesNadadores.Web.Components.Pages.Recuperos.Recuperos? _recuperosConsulta;
+    private BebesNadadores.Web.Components.Pages.Asistencia.AusenciasSinAviso? _ausenciasConsulta;
+    private ElementReference _cerrarConsultaRef;
+    private bool _enfocarConsulta;
+    private int AusenciasSinAvisoRecientes => _legajo?.Asistencias.Count(x => x.Estado == EstadoAsistencia.Ausente && !x.EsRecupero) ?? 0;
+    private string TituloConsulta => _consulta switch
+    {
+        TabLegajo.Pagos => "Pagos y cuenta corriente",
+        TabLegajo.Recuperos => "Recuperos del alumno",
+        TabLegajo.Asistencia => "Historial de asistencia",
+        TabLegajo.Ausencias => "Ausencias sin aviso",
+        _ => "Consulta del alumno"
+    };
+    private void AbrirConsulta(TabLegajo consulta)
+    {
+        _pagosConsulta = null;
+        _recuperosConsulta = null;
+        _ausenciasConsulta = null;
+        _estadoConsultaAsistencia = "";
+        _consulta = consulta;
+        _enfocarConsulta = true;
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_enfocarConsulta && _consulta is not null && !_cargando && _legajo is not null)
+        {
+            _enfocarConsulta = false;
+            await _cerrarConsultaRef.FocusAsync();
+        }
+    }
+    private async Task CerrarConsultaAsync()
+    {
+        if (_pagosConsulta?.OperacionEnCurso == true || _recuperosConsulta?.OperacionEnCurso == true || _ausenciasConsulta?.OperacionEnCurso == true) return;
+        _consulta = null;
+        _pagosConsulta = null;
+        _recuperosConsulta = null;
+        _ausenciasConsulta = null;
+        await CargarAsync();
+    }
+    private Task TeclaConsultaAsync(KeyboardEventArgs e) => e.Key == "Escape" ? CerrarConsultaAsync() : Task.CompletedTask;
+
     private bool _mostrarBaja, _guardandoBaja;
     private DateOnly _fechaBaja = FechaArgentina.Hoy;
     private string _motivoBaja = "", _errorBajaFicha = "";
@@ -2023,11 +2113,12 @@ else if (_legajo is not null)
     protected override async Task OnParametersSetAsync()
     {
         _origenPrimeraClase = null;
-        if (string.Equals(TabInicial, "asistencia", StringComparison.OrdinalIgnoreCase)) _tab = TabLegajo.Asistencia;
-        else if (string.Equals(TabInicial, "inscripcion", StringComparison.OrdinalIgnoreCase)) _tab = TabLegajo.Inscripcion;
-        else if (string.Equals(TabInicial, "recuperos", StringComparison.OrdinalIgnoreCase)) _tab = TabLegajo.Recuperos;
-        else if (string.Equals(TabInicial, "pagos", StringComparison.OrdinalIgnoreCase)) _tab = TabLegajo.Pagos;
-        else _tab = TabLegajo.Resumen;
+        _consulta = null;
+        _tab = string.Equals(TabInicial, "inscripcion", StringComparison.OrdinalIgnoreCase) ? TabLegajo.Inscripcion : TabLegajo.Resumen;
+        if (string.Equals(TabInicial, "asistencia", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Asistencia);
+        else if (string.Equals(TabInicial, "recuperos", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Recuperos);
+        else if (string.Equals(TabInicial, "pagos", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Pagos);
+        else if (string.Equals(TabInicial, "ausencias", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Ausencias);
         _mostrarBaja = false;
         await CargarAsync();
     }
@@ -2360,7 +2451,8 @@ else if (_legajo is not null)
         AptoMedico,
         Asistencia,
         Recuperos,
-        Pagos
+        Pagos,
+        Ausencias
     }
 
 

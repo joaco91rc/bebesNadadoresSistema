@@ -1,5 +1,4 @@
 @page "/ausencias-sin-aviso"
-@rendermode InteractiveServer
 @attribute [Authorize(Policy = PoliticasSistema.GestionAdministrativa)]
 @using BebesNadadores.Application.Comunicaciones
 @using BebesNadadores.Web.Components.Shared.Utils
@@ -11,9 +10,9 @@
 @inject IWhatsAppService WhatsAppService
 @inject IJSRuntime JS
 
-<PageTitle>Ausencias sin aviso | Bebés Nadadores</PageTitle>
+@if (!ModoFicha) { <PageTitle>Ausencias sin aviso | Bebés Nadadores</PageTitle> }
 
-<div class="aus-page">
+<div class="aus-page @(ModoFicha ? "aus-in-profile" : "")">
     <header class="aus-head">
         <div>
             <span class="aus-eyebrow">SEGUIMIENTO DE ASISTENCIAS</span>
@@ -34,11 +33,14 @@
 
     <section class="aus-summary">
         <div><small>Ausencias sin aviso</small><strong>@Filtradas.Count</strong></div>
-        <div><small>Alumnos diferentes</small><strong>@Filtradas.Select(x => x.BebeId).Distinct().Count()</strong></div>
+        @if (ModoFicha) { <div><small>Recordatorios pendientes</small><strong>@Filtradas.Count(x => !_enviados.Contains(x.AsistenciaId))</strong></div> }
+        else { <div><small>Alumnos diferentes</small><strong>@Filtradas.Select(x => x.BebeId).Distinct().Count()</strong></div> }
         <div><small>Recordatorios marcados como enviados</small><strong>@Filtradas.Count(x => _enviados.Contains(x.AsistenciaId))</strong></div>
     </section>
 
-    <section class="aus-filter">
+    @if (!ModoFicha)
+        {
+<section class="aus-filter">
         <div class="aus-date-nav">
             <button type="button" class="aus-button aus-arrow" title="Día anterior" aria-label="Día anterior" disabled="@_cargando" @onclick="() => MoverDia(-1)">‹</button>
             <div class="aus-date-field"><span>Fecha</span><BnDatePicker @bind-Value="_fecha" @bind-Value:after="CambiarFechaAsync" Disabled="@_cargando" /></div>
@@ -58,6 +60,7 @@
             </select>
         </label>
     </section>
+        }
 
     @if (_cargando)
     {
@@ -65,12 +68,14 @@
     }
     else if (_items.Count == 0)
     {
-        <section class="aus-empty">No hay ausencias sin aviso registradas para el período y la búsqueda seleccionados.</section>
+        <section class="aus-empty">@(ModoFicha ? "Este alumno no tiene ausencias sin aviso registradas." : "No hay ausencias sin aviso registradas para el período y la búsqueda seleccionados.")</section>
     }
     else
     {
         <section class="aus-layout">
-            <aside class="aus-class-list" aria-label="Clases con ausencias">
+            @if (!ModoFicha)
+        {
+<aside class="aus-class-list" aria-label="Clases con ausencias">
                 <h2>Clases con ausencias <span>@Grupos.Count</span></h2>
                 @foreach (var grupo in Grupos)
                 {
@@ -82,6 +87,7 @@
                     </button>
                 }
             </aside>
+        }
             <div class="aus-list">
                 <div class="aus-results-head">
                     <h2>Alumnos ausentes</h2>
@@ -110,7 +116,10 @@
                         }
                     </div>
                     <div class="aus-actions">
-                        <a href="@($"/asistencia?sesionId={item.SesionId}")" class="aus-button subtle">Ver asistencia</a>
+                        @if (!ModoFicha)
+        {
+<a href="@($"/asistencia?sesionId={item.SesionId}")" class="aus-button subtle">Ver asistencia</a>
+        }
                         @if (_enviados.Contains(item.AsistenciaId))
                         {
                             <span class="aus-sent" title="Confirmado manualmente por personal del natatorio">✓ Mensaje enviado</span>
@@ -133,6 +142,10 @@
 </div>
 
 @code {
+    [Parameter] public Guid? BebeFichaId { get; set; }
+    private bool ModoFicha => BebeFichaId.HasValue;
+    public bool OperacionEnCurso => _guardandoEnvio;
+
     private sealed record AusenciaItem(Guid AsistenciaId, Guid BebeId, Guid SesionId,
         string Alumno, DateOnly Fecha, string Horario, string Nivel, string Turno, string Responsable, string? Telefono);
 
@@ -175,7 +188,7 @@
             await using var db = await DbFactory.CreateDbContextAsync();
             var datos = await db.Asistencias.AsNoTracking()
                 .Where(x => x.Estado == EstadoAsistencia.Ausente && !x.EsRecupero
-                    && x.SesionClase.Fecha == hoy)
+                    && (BebeFichaId.HasValue ? x.BebeId == BebeFichaId.Value : x.SesionClase.Fecha == hoy))
                 .Include(x => x.SesionClase).ThenInclude(x => x.Turno).ThenInclude(x => x.Nivel)
                 .Include(x => x.Bebe).ThenInclude(x => x.Responsables)
                     .ThenInclude(x => x.Responsable)
@@ -209,7 +222,7 @@
                     contacto is null ? "" : $"{contacto.Nombre} {contacto.Apellido}".Trim(),
                     contacto?.WhatsApp));
             }
-            _sesion = Grupos.Any(g => g.Key.ToString() == seleccionAnterior)
+            _sesion = ModoFicha ? "" : Grupos.Any(g => g.Key.ToString() == seleccionAnterior)
                 ? seleccionAnterior : (Grupos.FirstOrDefault()?.Key.ToString() ?? "");
         }
         catch (Exception ex)
@@ -235,7 +248,8 @@
         {
             await using var db = await DbFactory.CreateDbContextAsync();
             var existe = await db.Asistencias.AsNoTracking().AnyAsync(x =>
-                x.Id == asistenciaId && x.Estado == EstadoAsistencia.Ausente && !x.EsRecupero);
+                x.Id == asistenciaId && x.Estado == EstadoAsistencia.Ausente && !x.EsRecupero
+                && (!BebeFichaId.HasValue || x.BebeId == BebeFichaId.Value));
             if (!existe)
                 throw new InvalidOperationException("Esta ausencia ya no está registrada como sin aviso.");
 

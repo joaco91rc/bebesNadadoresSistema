@@ -38,9 +38,16 @@ public sealed class ComprobantePagoService(
 
         var nombreAlumno = (pago.Bebe.Nombre + " " + pago.Bebe.Apellido).Trim();
         var fechaLocal = TimeZoneInfo.ConvertTime(pago.FechaUtc, ZonaArgentina());
-        var concepto = pago.Observaciones?.StartsWith(
-            "Reserva vacante ciclo", StringComparison.OrdinalIgnoreCase) == true
-            ? "Reserva de vacante" : "Pago recibido";
+        var esReserva = pago.Observaciones?.StartsWith(
+            "Reserva vacante ciclo", StringComparison.OrdinalIgnoreCase) == true;
+        var cuotasAbonadas = pago.Imputaciones
+            .GroupBy(x => x.Cuota.Periodo)
+            .OrderBy(g => g.Key)
+            .Select(g => new { Periodo = g.Key, Importe = g.Sum(x => x.Importe) })
+            .ToArray();
+        var concepto = esReserva ? "Reserva de vacante"
+            : cuotasAbonadas.Length > 0 ? "Pago de cuotas" : "Pago recibido";
+        var importeSinImputar = pago.Importe - cuotasAbonadas.Sum(x => x.Importe);
         var logoRuta = Path.Combine(
             environment.WebRootPath ?? Path.Combine(environment.ContentRootPath, "wwwroot"),
             "images", "logoBebesTransparente.png");
@@ -60,12 +67,12 @@ public sealed class ComprobantePagoService(
                 page.DefaultTextStyle(t => t.FontSize(11).FontColor("#F4FBFF"));
                 page.Content().Column(column =>
                 {
-                    column.Spacing(15);
+                    column.Spacing(10);
 
-                    column.Item().AlignCenter().Width(110).Height(110)
+                    column.Item().AlignCenter().Width(84).Height(84)
                         .Background("#0E4666")
                         .Border(1).BorderColor("#268AB4")
-                        .Padding(13)
+                        .Padding(10)
                         .Element(c =>
                         {
                             if (logo is not null)
@@ -79,9 +86,9 @@ public sealed class ComprobantePagoService(
 
                     column.Item().PaddingTop(5)
                         .BorderTop(1).BorderColor("#2B7798")
-                        .PaddingTop(20).Column(datos =>
+                        .PaddingTop(12).Column(datos =>
                         {
-                            datos.Spacing(13);
+                            datos.Spacing(7);
                             datos.Item().Text(texto =>
                             {
                                 texto.Span("Recibimos de: ").FontColor("#8CDDF4");
@@ -104,9 +111,50 @@ public sealed class ComprobantePagoService(
                             });
                         });
 
+                    // Usar los periodos y los importes reales de las imputaciones,
+                    // nunca inferir el mes por la fecha del cobro ni afirmar que la cuota quedó saldada.
+                    if (cuotasAbonadas.Length > 0)
+                    {
+                        column.Item().Table(tabla =>
+                        {
+                            tabla.ColumnsDefinition(columnas =>
+                            {
+                                columnas.RelativeColumn(3);
+                                columnas.RelativeColumn(2);
+                            });
+                            tabla.Header(encabezado =>
+                            {
+                                encabezado.Cell().Background("#103C58").Padding(7)
+                                    .Text("CUOTA / PERÍODO").FontSize(9).Bold().FontColor("#9CEAFF");
+                                encabezado.Cell().Background("#103C58").Padding(7).AlignRight()
+                                    .Text("IMPORTE APLICADO").FontSize(9).Bold().FontColor("#9CEAFF");
+                            });
+                            foreach (var cuota in cuotasAbonadas)
+                            {
+                                var periodoTexto = Cultura.TextInfo.ToTitleCase(cuota.Periodo.ToString("MMMM yyyy", Cultura));
+                                tabla.Cell().BorderBottom(1).BorderColor("#2B7798").Padding(7)
+                                    .Text(periodoTexto).SemiBold().FontColor("#FFFFFF");
+                                tabla.Cell().BorderBottom(1).BorderColor("#2B7798").Padding(7).AlignRight()
+                                    .Text(cuota.Importe.ToString("C2", Cultura)).FontColor("#FFFFFF");
+                            }
+                        });
+                        if (importeSinImputar > 0)
+                        {
+                            column.Item().Text($"Importe no imputado a cuotas: {importeSinImputar.ToString("C2", Cultura)}")
+                                .FontSize(9).FontColor("#DBF5FF");
+                        }
+                    }
+                    else
+                    {
+                        column.Item().Background("#103C58").Padding(8).Text(esReserva
+                            ? "Anticipo de reserva de vacante (sin cuota imputada)."
+                            : "Sin cuota imputada al momento de emitir este comprobante.")
+                            .FontSize(10).FontColor("#DBF5FF");
+                    }
+
                     column.Item().PaddingTop(8).Background("#103C58")
                         .Border(1).BorderColor("#2C89B1")
-                        .PaddingVertical(16).PaddingHorizontal(12)
+                        .PaddingVertical(12).PaddingHorizontal(12)
                         .Column(total =>
                         {
                             total.Spacing(5);
@@ -116,7 +164,7 @@ public sealed class ComprobantePagoService(
                                 .Bold().FontSize(27).FontColor("#FFFFFF");
                         });
 
-                    column.Item().PaddingTop(12).Text("Se recibió el importe indicado.")
+                    column.Item().PaddingTop(4).Text("Se recibió el importe indicado.")
                         .FontSize(10).FontColor("#DBF5FF");
                     column.Item().Text($"N.º de operación: {pago.Id:N}")
                         .FontSize(8).FontColor("#9AC5D8");

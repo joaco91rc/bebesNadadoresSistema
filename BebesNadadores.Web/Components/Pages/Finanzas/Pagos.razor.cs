@@ -760,14 +760,17 @@ protected sealed class MovimientoCuentaViewModel
      * /pagos?bebe={id}: abre directo la cuenta de ese bebé
      * (lo usa el buscador de la barra superior).
      */
+    [Parameter] public Guid? BebeFichaId { get; set; }
+    private bool ModoFicha => BebeFichaId.HasValue;
+    public bool OperacionEnCurso => _procesandoPago || _guardandoAdelanto || _guardandoBonificacion || _confirmandoRevision || _anulacion is not null || _modalPago || _modalAdelanto || _modalBonificar || _modalConfirmacionBonificacion;
+
     [SupplyParameterFromQuery(Name = "bebe")]
     public Guid? BebeQuery { get; set; }
 
 
     protected override async Task OnInitializedAsync()
     {
-        _bebeSeleccionadoId ??=
-            BebeQuery;
+        _bebeSeleccionadoId = BebeFichaId ?? BebeQuery;
 
         await CargarTodoAsync();
     }
@@ -776,7 +779,7 @@ protected sealed class MovimientoCuentaViewModel
     protected override async Task OnParametersSetAsync()
     {
         // Otra búsqueda estando ya en Pagos: cambia el bebé.
-        if (!_cargando &&
+        if (!ModoFicha && !_cargando &&
             BebeQuery.HasValue &&
             BebeQuery != _bebeSeleccionadoId)
         {
@@ -797,14 +800,11 @@ protected sealed class MovimientoCuentaViewModel
                 null;
 
 
-            var bebes =
-                await PagoService
-                    .ListarBebesAsync();
-
-
-            _bebes =
-                bebes.ToList();
-            await CargarEstadosOperativosAsync();
+            if (!ModoFicha)
+            {
+                _bebes = (await PagoService.ListarBebesAsync()).ToList();
+                await CargarEstadosOperativosAsync();
+            }
 
             _cuentasBancarias =
                 (await CuentaBancariaService
@@ -850,8 +850,7 @@ protected sealed class MovimientoCuentaViewModel
     protected async Task SeleccionarBebeAsync(
         Guid bebeId)
     {
-        if (_bebeSeleccionadoId ==
-            bebeId)
+        if ((ModoFicha && BebeFichaId != bebeId) || _bebeSeleccionadoId == bebeId)
         {
             return;
         }
@@ -1597,13 +1596,8 @@ protected async Task LimpiarBusquedaAsync()
             _bebeSeleccionadoId.Value;
 
 
-        var bebes =
-            await PagoService
-                .ListarBebesAsync();
-
-
-        _bebes =
-            bebes.ToList();
+        if (!ModoFicha)
+            _bebes = (await PagoService.ListarBebesAsync()).ToList();
 
 
         _cuenta =
@@ -1613,7 +1607,7 @@ protected async Task LimpiarBusquedaAsync()
 
 
         await ActualizarEstadoOperativoAsync(bebeId);
-        await CargarEstadosOperativosAsync();
+        if (!ModoFicha) await CargarEstadosOperativosAsync();
         _cajaHoy =
             await CajaService
                 .ObtenerHoyAsync();
@@ -1657,8 +1651,7 @@ protected async Task LimpiarBusquedaAsync()
 
     protected void IrACaja()
     {
-        Navigation.NavigateTo(
-            "/caja");
+        if (!ModoFicha) Navigation.NavigateTo("/caja");
     }
 
 

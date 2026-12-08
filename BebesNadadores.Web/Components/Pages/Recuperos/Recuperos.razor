@@ -14,17 +14,17 @@
 
 
 
-<PageTitle>
+@if (!ModoFicha) { <PageTitle>
 
     Recuperos | Bebés Nadadores
 
-</PageTitle>
+</PageTitle> }
 
 
 
 
 
-<div class="recovery-page">
+<div class="recovery-page @(ModoFicha ? "recovery-in-profile" : "")">
 
 
 
@@ -40,7 +40,9 @@
 
 
 
-            <button type="button"
+            @if (!ModoFicha)
+        {
+<button type="button"
 
                     class="back-button"
 
@@ -57,6 +59,7 @@
 
 
             </button>
+        }
 
 
 
@@ -102,15 +105,21 @@
 
 
 
-        <AuthorizeView Policy="@PoliticasSistema.SoloAdministrador">
+        @if (!ModoFicha)
+        {
+<AuthorizeView Policy="@PoliticasSistema.SoloAdministrador">
             <Authorized>
                 <a class="secondary-action" href="/recuperos/regularizacion" style="text-decoration:none;align-self:center">Regularizar recuperos históricos</a>
             </Authorized>
         </AuthorizeView>
+        }
 
-        <a href="/lista-espera" class="secondary-action" style="text-decoration:none;align-self:center">
+        @if (!ModoFicha)
+        {
+<a href="/lista-espera" class="secondary-action" style="text-decoration:none;align-self:center">
             Lista para recuperos
         </a>
+        }
 
         <div class="header-actions">
 
@@ -807,7 +816,22 @@
                     </div>
 
 
-                    <div class="recovery-filter recovery-filter-baby">
+                    @if (ModoFicha)
+                    {
+                        <div class="recovery-filter recovery-filter-baby">
+                            <label>RECUPERO DEL ALUMNO</label>
+                            <select value="@(_recuperacionSeleccionadaId?.ToString() ?? "")" @onchange="ElegirRecuperoFichaAsync">
+                                <option value="">Seleccionar recupero</option>
+                                @foreach (var credito in RecuperosDelBebe)
+                                {
+                                    <option value="@credito.RecuperacionId">@credito.FechaOrigen.ToString("dd/MM/yyyy") · @credito.NivelOrigen</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    else
+                    {
+<div class="recovery-filter recovery-filter-baby">
                        <label>CONSULTAR RECUPEROS DE UN ALUMNO</label>
                        <MudAutocomplete T="RecuperoAlumnoOpcion"
                                         Value="@_alumnoSeleccionado"
@@ -828,6 +852,7 @@
                                         Placeholder="Buscar bebé por nombre o apellido..."
                                         Class="recovery-autocomplete" />
                    </div>
+                    }
 
                 </div>
 
@@ -1049,7 +1074,7 @@
 
                         <strong>
 
-                            No hay lugares disponibles
+                            @(ModoFicha && !_recuperacionSeleccionadaId.HasValue ? "Seleccioná un recupero disponible" : "No hay lugares disponibles")
 
                         </strong>
 
@@ -1059,7 +1084,11 @@
 
                         <span>
 
-                            @if (BusquedaAmpliada)
+                            @if (ModoFicha && !_recuperacionSeleccionadaId.HasValue)
+                            {
+                                <span>Elegí un recupero del alumno para consultar sus clases compatibles.</span>
+                            }
+                            else if (BusquedaAmpliada)
                             {
                                 <span>No se encontraron clases compatibles con disponibilidad en el rango consultado y con los filtros actuales.</span>
                             }
@@ -1069,7 +1098,7 @@
                             }
 
                         </span>
-                        @if (!BusquedaAmpliada)
+                        @if (!BusquedaAmpliada && (!ModoFicha || _recuperacionSeleccionadaId.HasValue))
                         {
                             <button type="button" class="secondary-action" @onclick="SemanaSiguiente">
                                 <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" />
@@ -1611,7 +1640,9 @@
 
 
 
-                <div class="recovery-search">
+                @if (!ModoFicha)
+        {
+<div class="recovery-search">
 
 
 
@@ -1632,6 +1663,7 @@
 
 
                 </div>
+        }
 
 
 
@@ -1962,6 +1994,10 @@
                                 }
                                 else
                                 {
+                                    @if (ModoFicha)
+                                    {
+                                        <button type="button" class="secondary-action" @onclick="() => ElegirRecuperoAsync(recupero.RecuperacionId)">Buscar lugar para este recupero</button>
+                                    }
                                     <button type="button" class="secondary-action recovery-whatsapp"
                                             title="Abrir WhatsApp con un recordatorio de las clases pendientes de este alumno"
                                             @onclick="() => RecordarRecuperosWhatsAppAsync(recupero.BebeId)">

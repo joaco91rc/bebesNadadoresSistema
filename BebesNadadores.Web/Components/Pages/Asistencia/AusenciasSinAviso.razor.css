@@ -60,3 +60,7 @@
 .aus-filter > label > input, .aus-filter > label > select { height:42px; }
 .aus-class-list .aus-class { text-align:left; }
 
+
+.aus-in-profile { padding:0 0 12px; }
+.aus-in-profile .aus-layout { grid-template-columns:minmax(0,1fr); }
+.aus-in-profile .aus-head h1 { font-size:24px; }

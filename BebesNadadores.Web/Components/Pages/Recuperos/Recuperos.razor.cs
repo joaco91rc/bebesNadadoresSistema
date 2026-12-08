@@ -14,6 +14,16 @@ namespace BebesNadadores.Web.Components.Pages.Recuperos;
 
 public partial class Recuperos : ComponentBase
 {
+    [Parameter] public Guid? BebeFichaId { get; set; }
+    private bool ModoFicha => BebeFichaId.HasValue;
+    public bool OperacionEnCurso => _reservandoId.HasValue || _liberandoId.HasValue;
+    private async Task ElegirRecuperoFichaAsync(ChangeEventArgs e)
+    {
+        if (!Guid.TryParse(e.Value?.ToString(), out var id)) { LimpiarRecuperoSeleccionado(); return; }
+        if (!RecuperosDelBebe.Any(x => x.RecuperacionId == id)) return;
+        await ElegirRecuperoAsync(id);
+    }
+
     // =========================================================
     // SERVICIOS
     // =========================================================
@@ -110,7 +120,7 @@ public partial class Recuperos : ComponentBase
     protected bool BusquedaAmpliada => _recuperacionSeleccionadaId.HasValue && _buscarHastaVencimiento;
     protected DateOnly FinBusqueda => RecuperoSeleccionado?.FechaVencimiento ?? Hoy.AddDays(60);
     protected IEnumerable<VacanteRecuperoDto> VacantesParaFiltros =>
-        _recuperacionSeleccionadaId.HasValue ? _clasesCompatibles : (_panel?.Vacantes ?? []);
+        _recuperacionSeleccionadaId.HasValue ? _clasesCompatibles : (ModoFicha ? [] : (_panel?.Vacantes ?? []));
     protected IEnumerable<TimeOnly> HorariosDisponibles => VacantesParaFiltros.Select(x => x.HoraInicio).Distinct().OrderBy(x => x);
     protected async Task CambiarAlcanceAsync()
     {
@@ -173,7 +183,7 @@ public partial class Recuperos : ComponentBase
             }
             else
             {
-                if (_panel is null)
+                if (ModoFicha || _panel is null)
                 {
                     return [];
                 }
@@ -216,6 +226,7 @@ public partial class Recuperos : ComponentBase
 
     protected async Task ElegirRecuperoAsync(Guid recuperacionId)
     {
+        if (ModoFicha && recuperacionId != Guid.Empty && !RecuperosDelBebe.Any(x => x.RecuperacionId == recuperacionId)) return;
         _recuperacionSeleccionadaId = recuperacionId == Guid.Empty ? null : recuperacionId;
         _nivelFiltroId = null;
         _respetarDiaPreferido = false;
@@ -289,7 +300,7 @@ public partial class Recuperos : ComponentBase
         ++_versionBusqueda;
         _cargandoCompatibles = false;
         _recuperacionSeleccionadaId = null;
-        _bebeSeleccionadoId = null;
+        _bebeSeleccionadoId = BebeFichaId;
         _alumnoSeleccionado = null;
 
         _clasesCompatibles = [];
@@ -428,8 +439,10 @@ public partial class Recuperos : ComponentBase
     protected override async Task OnInitializedAsync()
     {
         _inicioSemana = ObtenerLunes(Hoy);
-
+        _bebeSeleccionadoId = BebeFichaId;
         await CargarAsync();
+        if (ModoFicha && RecuperosDelBebe.FirstOrDefault() is { } primero)
+            await ElegirRecuperoAsync(primero.RecuperacionId);
     }
 
     // =========================================================
@@ -448,6 +461,23 @@ public partial class Recuperos : ComponentBase
                 _inicioSemana,
                 _inicioSemana.AddDays(6)
             );
+            if (BebeFichaId is Guid bebeId)
+            {
+                var propios = _panel.Recuperos.Where(x => x.BebeId == bebeId).ToList();
+                _panel = _panel with
+                {
+                    Recuperos = propios,
+                    Resumen = _panel.Resumen with
+                    {
+                        Disponibles = propios.Count(x => x.Estado == EstadoRecuperacion.Disponible),
+                        VencenProximos = propios.Count(x => x.Estado == EstadoRecuperacion.Disponible && x.FechaVencimiento.HasValue && x.FechaVencimiento.Value >= Hoy && x.FechaVencimiento.Value <= Hoy.AddDays(7)),
+                        Reservados = propios.Count(x => x.Estado == EstadoRecuperacion.Reservada)
+                    }
+                };
+                if (_recuperacionSeleccionadaId.HasValue && !propios.Any(x => x.RecuperacionId == _recuperacionSeleccionadaId && x.Estado == EstadoRecuperacion.Disponible))
+                    LimpiarRecuperoSeleccionado();
+                return;
+            }
             await using var db = await DbFactory.CreateDbContextAsync();
             var pendientes = await PrimeraClasePendiente.Consultar(db)
                 .Select(x => new PrimeraPendienteItem(x.BebeId, x.Bebe.Nombre + " " + x.Bebe.Apellido,
@@ -558,7 +588,7 @@ public partial class Recuperos : ComponentBase
                 if (disponibles == 0)
                 {
                     _alumnoSeleccionado = null;
-                    _bebeSeleccionadoId = null;
+                    _bebeSeleccionadoId = BebeFichaId;
                 }
                 else
                 {
@@ -584,6 +614,7 @@ public partial class Recuperos : ComponentBase
 
     protected async Task AbrirCandidatosAsync(VacanteRecuperoDto vacante)
     {
+        if (ModoFicha) return;
         _sesionSeleccionada = vacante;
 
         _errorModal = null;
@@ -640,7 +671,7 @@ public partial class Recuperos : ComponentBase
 
     protected async Task ReservarAsync(CandidatoRecuperoDto candidato)
     {
-        if (_sesionSeleccionada is null)
+        if (ModoFicha || _sesionSeleccionada is null)
         {
             return;
         }
@@ -697,6 +728,7 @@ public partial class Recuperos : ComponentBase
 
     protected async Task LiberarReservaAsync(RecuperacionActivaDto recupero)
     {
+        if (ModoFicha && recupero.BebeId != BebeFichaId) return;
         try
         {
             _liberandoId = recupero.RecuperacionId;
