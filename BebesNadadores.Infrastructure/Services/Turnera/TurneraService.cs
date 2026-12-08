@@ -1457,6 +1457,8 @@ public sealed class TurneraService(
             .Where(a => idsInscripcionesEsperadas.Contains(a.InscripcionId) && a.SesionClaseId != sesion.Id
                 && a.Estado == EstadoAsistencia.Presente)
             .Select(a => a.InscripcionId).Distinct().ToListAsync(ct)).ToHashSet();
+        var ingresosPrevios = (await PrimeraClasePendiente.InscripcionesConIngresoPrevio(db)
+            .Where(id => idsInscripcionesEsperadas.Contains(id)).ToListAsync(ct)).ToHashSet();
         var detalleBebes = new List<BebeSesionDto>();
 
         foreach (var esperado in esperados)
@@ -1475,7 +1477,8 @@ public sealed class TurneraService(
                     $"{bebe.Nombre} {bebe.Apellido}",
                     asistencia?.Estado,
                     esperado.Value.EsRecupero,
-                    !esperado.Value.EsRecupero && !inscripcionesConOtraClaseRealizada.Contains(esperado.Value.InscripcionId) && (
+                    !esperado.Value.EsRecupero && !ingresosPrevios.Contains(esperado.Value.InscripcionId)
+                    && !inscripcionesConOtraClaseRealizada.Contains(esperado.Value.InscripcionId) && (
                         primeraClaseBebeIds.Contains(bebe.Id) ||
                         (!primerasAnteriores.Contains(esperado.Value.InscripcionId)
                             && primeraFechaPorInscripcion.TryGetValue(

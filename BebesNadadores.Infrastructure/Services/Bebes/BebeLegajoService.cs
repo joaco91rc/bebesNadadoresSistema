@@ -90,7 +90,8 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
         var proximaClase = await ObtenerProximaClaseRealAsync(db, bebeId, inscripciones, hoy, ct);
         var inscripcionId = inscripcion?.Id ?? Guid.Empty;
         var tieneClaseRealizada = await db.Asistencias.AsNoTracking().AnyAsync(x =>
-            x.InscripcionId == inscripcionId && x.BebeId == bebeId && x.Estado == EstadoAsistencia.Presente, ct);
+            x.InscripcionId == inscripcionId && x.BebeId == bebeId && x.Estado == EstadoAsistencia.Presente, ct)
+            || await PrimeraClasePendiente.InscripcionesConIngresoPrevio(db).AnyAsync(id => id == inscripcionId, ct);
         var primeraRealizada = await db.ReservasSesionesClase.AsNoTracking()
             .Where(x => x.InscripcionId == inscripcionId && x.BebeId == bebeId && x.Tipo == TipoReservaSesion.InscripcionInicial
                 && db.Asistencias.Any(a => a.InscripcionId == inscripcionId && a.BebeId == bebeId
@@ -106,7 +107,7 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
             .Where(x => x.InscripcionId == inscripcionId && x.BebeId == bebeId && x.Bebe.Estado == EstadoBebe.Activo
                 && x.Tipo == TipoReservaSesion.InscripcionInicial && x.Estado == EstadoReservaSesion.Activa
                 && x.SesionClase.Estado == EstadoSesionClase.Programada
-                && !db.Asistencias.Any(a => a.InscripcionId == inscripcionId && a.Estado == EstadoAsistencia.Presente)
+                && !tieneClaseRealizada
                 && !db.Asistencias.Any(a => a.BebeId == bebeId && a.SesionClaseId == x.SesionClaseId && a.Estado != EstadoAsistencia.Pendiente))
             .OrderBy(x => x.SesionClase.Fecha).ThenBy(x => x.SesionClase.HoraInicio)
             .Select(x => new { x.SesionClaseId, x.SesionClase.TurnoId, x.SesionClase.Fecha, x.SesionClase.HoraInicio, x.SesionClase.HoraFin, Nivel = x.SesionClase.Nivel.Nombre, x.SesionClase.Sector })
@@ -377,7 +378,20 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
         var sesiones = await db.SesionesClase.AsNoTracking().Include(x => x.Nivel).Include(x => x.Profesores).ThenInclude(x => x.Profesor)
             .Where(x => x.Estado == EstadoSesionClase.Programada && x.Turno.Estado != EstadoTurno.Baja && x.Fecha >= hoy && (x.Fecha > hoy || x.HoraInicio >= ahora) && (turnos.Contains(x.TurnoId) || especiales.Contains(x.Id)))
             .OrderBy(x => x.Fecha).ThenBy(x => x.HoraInicio).ToListAsync(ct);
-        var sesion = sesiones.FirstOrDefault(s => especiales.Contains(s.Id) || vigentes.Any(i => i.FechaInicio <= s.Fecha && (i.FechaFin == null || i.FechaFin >= s.Fecha) && i.Turnos.Any(t => t.TurnoId == s.TurnoId) && !PrimeraClaseExcepcional.TodaviaNoComenzo(primeras, i.Id, s.Fecha)));
+        if (sesiones.Count == 0) return null;
+        var hasta = sesiones[^1].Fecha;
+        var cierres = await db.DiasNoLaborables.AsNoTracking()
+            .Where(d => d.Activo && d.Fecha >= hoy && d.Fecha <= hasta).ToListAsync(ct);
+        var sesion = sesiones.FirstOrDefault(s =>
+            !cierres.Any(d => d.Fecha == s.Fecha && (d.TodoElDia
+                || (d.HoraDesde.HasValue && d.HoraHasta.HasValue
+                    && s.HoraInicio < d.HoraHasta.Value && d.HoraDesde.Value < s.HoraFin)))
+            && (especiales.Contains(s.Id) || vigentes.Any(i => i.FechaInicio <= s.Fecha
+                && (i.FechaFin == null || i.FechaFin >= s.Fecha)
+                && i.Turnos.Any(t => t.TurnoId == s.TurnoId && t.Turno.Estado == EstadoTurno.Activo
+                    && t.Turno.VigenteDesde <= s.Fecha
+                    && (t.Turno.VigenteHasta == null || t.Turno.VigenteHasta.Value >= s.Fecha))
+                && !PrimeraClaseExcepcional.TodaviaNoComenzo(primeras, i.Id, s.Fecha))));
         if (sesion is null) return null;
         return new ProximaClaseLegajoDto(sesion.TurnoId, sesion.Fecha, ConvertirDiaSemana(sesion.Fecha.DayOfWeek), sesion.HoraInicio, sesion.HoraFin, sesion.Nivel.Nombre, sesion.Sector, sesion.Profesores.OrderByDescending(p => p.EsPrincipal).Select(p => $"{p.Profesor.Nombre} {p.Profesor.Apellido}".Trim()).ToList());
     }

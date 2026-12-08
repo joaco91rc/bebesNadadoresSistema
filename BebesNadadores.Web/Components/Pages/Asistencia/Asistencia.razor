@@ -9,12 +9,15 @@
 @using System.Security.Claims
 @using BebesNadadores.Application.Asistencia
 @using BebesNadadores.Application.Asistencia.Dtos
+@using BebesNadadores.Application.Turnera
+@using BebesNadadores.Application.Turnera.Dtos
 @using BebesNadadores.Domain.Enums
 @using BebesNadadores.Domain.Common
 @using BebesNadadores.Infrastructure.Persistence
 @using Microsoft.EntityFrameworkCore
 
 @inject IAsistenciaService AsistenciaService
+@inject IDiaNoLaborableService DiaNoLaborableService
 @inject IIndicadorFinancieroService IndicadoresFinancieros
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject AuthenticationStateProvider AuthenticationStateProvider
@@ -194,7 +197,16 @@
                 </div>
 
 
-                @if (_clases.Count == 0)
+                @foreach (var cierre in _cierresDia)
+                {
+                    <div class="classes-empty" role="status">
+                        <MudIcon Icon="@Icons.Material.Filled.EventBusy" />
+                        <strong>@(cierre.TodoElDia ? "Natatorio cerrado" : "Cierre parcial")</strong>
+                        <span>@cierre.Descripcion</span>
+                        <span>@(cierre.TodoElDia ? "Todo el día" : $"{cierre.HoraDesde:HH:mm} – {cierre.HoraHasta:HH:mm}")</span>
+                    </div>
+                }
+                @if (_clases.Count == 0 && _cierresDia.Count == 0)
                 {
                     <div class="classes-empty">
 
@@ -305,12 +317,13 @@
                         </div>
 
                         <h3>
-                            Seleccioná una clase
+                            @(_clases.Count == 0 && _cierresDia.Count > 0 ? "Sin clases por cierre" : "Seleccioná una clase")
                         </h3>
 
                         <p>
-                            Elegí una clase del día para
-                            registrar su asistencia.
+                            @(_clases.Count == 0 && _cierresDia.Count > 0
+                                ? "No corresponde registrar asistencia en los horarios afectados por el cierre."
+                                : "Elegí una clase del día para registrar su asistencia.")
                         </p>
 
                     </div>
@@ -915,8 +928,8 @@
             new();
 
 
-    private List<AsistenciaClaseDiaDto> _clases =
-        [];
+    private List<AsistenciaClaseDiaDto> _clases = [];
+    private List<DiaNoLaborableDto> _cierresDia = [];
 
 
     private AsistenciaSesionDto? _sesion;
@@ -1054,11 +1067,15 @@
 
         try
         {
-            _clases =
-                (await AsistenciaService
-                    .ListarSesionesDiaAsync(
-                        _fecha))
-                .ToList();
+            var fecha = _fecha;
+            var cierres = (await DiaNoLaborableService.ListarAsync(fecha.Year))
+                .Where(c => c.Activo && c.Fecha == fecha).ToList();
+            var clases = await AsistenciaService.ListarSesionesDiaAsync(fecha);
+            if (_fecha != fecha) return;
+            _cierresDia = cierres;
+            _clases = clases.Where(s => s.EstadoSesion == EstadoSesionClase.Finalizada
+                || !cierres.Any(c => c.TodoElDia || (c.HoraDesde.HasValue && c.HoraHasta.HasValue
+                    && s.HoraInicio < c.HoraHasta.Value && c.HoraDesde.Value < s.HoraFin))).ToList();
 
 
             if (_clases.Count == 0)

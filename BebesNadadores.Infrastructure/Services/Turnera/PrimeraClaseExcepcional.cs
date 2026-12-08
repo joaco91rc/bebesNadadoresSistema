@@ -22,11 +22,13 @@ public static class PrimeraClaseExcepcional
         var ids = inscripcionesIds.Distinct().ToList();
         if (ids.Count == 0) return new Dictionary<Guid, DateOnly>();
 
+        var ingresosPrevios = PrimeraClasePendiente.InscripcionesConIngresoPrevio(db);
         var reservas = await db.ReservasSesionesClase.AsNoTracking()
             .Where(x => ids.Contains(x.InscripcionId)
                 && x.Tipo == TipoReservaSesion.InscripcionInicial
                 && x.Estado == EstadoReservaSesion.Activa
                 && x.SesionClase.Fecha >= fechaDesde
+                && !ingresosPrevios.Contains(x.InscripcionId)
                 && !db.Asistencias.Any(a => a.InscripcionId == x.InscripcionId
                     && a.BebeId == x.BebeId && a.SesionClaseId == x.SesionClaseId
                     && a.Estado == EstadoAsistencia.AusenteConAviso))

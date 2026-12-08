@@ -1178,6 +1178,24 @@
 }
 
 
+/* Cierres de agenda: no se dibujan como tarjetas de clase. */
+.closure-day {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    text-align: center;
+    padding: 16px 8px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--mud-palette-warning) 45%, transparent);
+    background: color-mix(in srgb, var(--mud-palette-warning) 9%, transparent);
+    color: var(--mud-palette-text-primary);
+    overflow-wrap: anywhere;
+}
+.closure-day strong { color: var(--mud-palette-warning); }
+.closure-day small, .template-info { color: var(--mud-palette-text-secondary); }
+.template-info { font-size: .85rem; margin: 6px 0 12px; }
+
 /* ============================================================
    SIN CLASES
    ============================================================ */

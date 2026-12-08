@@ -9,6 +9,7 @@ using BebesNadadores.Domain.Enums;
 using BebesNadadores.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using BebesNadadores.Application.Configuracion;
+using BebesNadadores.Infrastructure.Services.Turnera;
 
 namespace BebesNadadores.Infrastructure.Services.Inscripciones;
 
@@ -118,7 +119,8 @@ public sealed class InscripcionService(
         // incluso si su inicio esta programado para el mes siguiente.
         if (dto.InscripcionEsperadaId.HasValue && dto.InscripcionEsperadaId.Value != actual.Id)
             throw new InvalidOperationException("La inscripción cambió. Volvé a abrir la ficha antes de guardar.");
-        var sinPrimeraRealizada = !await db.Asistencias.AnyAsync(a => a.InscripcionId == actual.Id && a.Estado == EstadoAsistencia.Presente, ct);
+        var sinPrimeraRealizada = !await db.Asistencias.AnyAsync(a => a.InscripcionId == actual.Id && a.Estado == EstadoAsistencia.Presente, ct)
+            && !await PrimeraClasePendiente.InscripcionesConIngresoPrevio(db).AnyAsync(id => id == actual.Id, ct);
         var esPreliminar = actual.Turnos.Count == 0 || (sinPrimeraRealizada && (actual.FechaInicio > hoy
             || await db.ReservasSesionesClase.AnyAsync(r => r.InscripcionId == actual.Id
                 && r.Tipo == TipoReservaSesion.InscripcionInicial && r.Estado == EstadoReservaSesion.Activa, ct)));

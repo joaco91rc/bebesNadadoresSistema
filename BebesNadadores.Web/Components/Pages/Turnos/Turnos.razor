@@ -185,7 +185,7 @@
                 </span>
 
                 <strong>
-                    @_agenda.Count
+                    @_agenda.Count(EsClaseOperativa)
                 </strong>
 
             </div>
@@ -365,6 +365,7 @@
             {
                 var sesiones =
                     ObtenerSesionesDia(dia);
+                var cierresDia = _cierresAgenda.Where(c => c.Fecha == dia).ToList();
 
                 <article class="day-column @(EsHoy(dia) ? "today" : "")">
 
@@ -390,7 +391,16 @@
 
                     <div class="day-content">
 
-                        @if (sesiones.Count == 0)
+                        @foreach (var cierre in cierresDia)
+                        {
+                            <div class="closure-day" role="status">
+                                <MudIcon Icon="@Icons.Material.Filled.EventBusy" Size="Size.Small" />
+                                <strong>@(cierre.TodoElDia ? "Natatorio cerrado" : "Cierre parcial")</strong>
+                                <span>@cierre.Descripcion</span>
+                                <small>@(cierre.TodoElDia ? "Todo el día" : $"{cierre.HoraDesde:HH:mm} – {cierre.HoraHasta:HH:mm}")</small>
+                            </div>
+                        }
+                        @if (sesiones.Count == 0 && cierresDia.Count == 0)
                         {
                             <div class="empty-day">
 
@@ -1963,6 +1973,7 @@
                     <button class="secondary-action" @onclick='() => { _buscarAlumnoGrilla = ""; _turnosAlumno = null; }'>Limpiar</button>
                     @if (_turnosAlumno is not null) { <span>@_turnosAlumno.Count horarios fijos encontrados</span> }
                 </div>
+                <p class="template-info">Horarios fijos del ciclo. Los feriados y cierres se reflejan en la agenda por fecha, sin modificar la grilla habitual.</p>
                 <div class="weekly-template-grid">
 
                     @foreach (var dia in Enum.GetValues<DiaSemana>())
@@ -2379,7 +2390,7 @@ private bool _quitandoTurno;
     {
         if (string.IsNullOrWhiteSpace(_buscarAlumnoAgenda)) { _sesionesAlumno = null; return; }
         _buscandoAlumno = true;
-        try { _sesionesAlumno = (await TurneraService.BuscarSesionesAlumnoAsync(_buscarAlumnoAgenda, _agenda.Select(s => s.Id).ToArray())).ToHashSet(); }
+        try { _sesionesAlumno = (await TurneraService.BuscarSesionesAlumnoAsync(_buscarAlumnoAgenda, _agenda.Where(EsClaseOperativa).Select(s => s.Id).ToArray())).ToHashSet(); }
         catch (Exception ex) { _sesionesAlumno = null; _error = Errores.Mensaje(ex); }
         finally { _buscandoAlumno = false; }
     }
@@ -2394,6 +2405,7 @@ private bool _quitandoTurno;
     private Guid? _profesorHorario;
     private string _profesorNivelFiltro = "";
     private List<SesionClaseDto> _agenda = [];
+    private List<DiaNoLaborableDto> _cierresAgenda = [];
 
     private IReadOnlyList<NivelTurneraDto> _niveles =
         Array.Empty<NivelTurneraDto>();
@@ -2430,21 +2442,18 @@ private bool _quitandoTurno;
 
 
     private int TotalInscriptos =>
-        _agenda.Sum(x => x.Inscriptos);
+        _agenda.Where(EsClaseOperativa).Sum(x => x.Inscriptos);
 
 
     private int TotalVacantes =>
         _agenda
             .Where(x =>
-                x.Estado ==
-                    EstadoSesionClase.Programada)
+                x.Estado == EstadoSesionClase.Programada && EsClaseOperativa(x))
             .Sum(x => x.Vacantes);
 
 
     private int TotalCanceladas =>
-        _agenda.Count(x =>
-            x.Estado ==
-                EstadoSesionClase.Cancelada);
+        _agenda.Count(x => x.Estado == EstadoSesionClase.Cancelada || EsSesionDeCierre(x));
 
 
     private IEnumerable<DateOnly> DiasSemana =>
@@ -3485,9 +3494,8 @@ if (cicloActual is not null)
             _profesores =
                 await profesoresTask;
 
-            _agenda =
-                (await agendaTask)
-                    .ToList();
+            _cierresAgenda = await CargarCierresAgendaAsync(_inicioSemana);
+            _agenda = (await agendaTask).ToList();
         }
         catch (Exception ex)
         {
@@ -3508,12 +3516,12 @@ if (cicloActual is not null)
             _cargando = true;
             _error = null;
 
-            _agenda =
-                (await TurneraService
-                    .ObtenerAgendaAsync(
-                        _inicioSemana,
-                        _inicioSemana.AddDays(6)))
-                    .ToList();
+            var desde = _inicioSemana;
+            var agenda = await TurneraService.ObtenerAgendaAsync(desde, desde.AddDays(6));
+            var cierres = await CargarCierresAgendaAsync(desde);
+            if (_inicioSemana != desde) return;
+            _cierresAgenda = cierres;
+            _agenda = agenda.ToList();
             await BuscarAlumnoAgendaAsync();
         }
         catch (Exception ex)
@@ -3557,12 +3565,30 @@ if (cicloActual is not null)
     }
 
 
+    private async Task<List<DiaNoLaborableDto>> CargarCierresAgendaAsync(DateOnly desde)
+    {
+        var hasta = desde.AddDays(6);
+        var cierres = (await DiaNoLaborableService.ListarAsync(desde.Year)).ToList();
+        if (hasta.Year != desde.Year)
+            cierres.AddRange(await DiaNoLaborableService.ListarAsync(hasta.Year));
+        return cierres.Where(c => c.Activo && c.Fecha >= desde && c.Fecha <= hasta).ToList();
+    }
+
+    private bool EsSesionDeCierre(SesionClaseDto s) =>
+        s.Estado != EstadoSesionClase.Finalizada && _cierresAgenda.Any(c => c.Fecha == s.Fecha
+            && (c.TodoElDia || (c.HoraDesde.HasValue && c.HoraHasta.HasValue
+                && s.HoraInicio < c.HoraHasta.Value && c.HoraDesde.Value < s.HoraFin)));
+
+    private bool EsClaseOperativa(SesionClaseDto s) =>
+        s.Estado != EstadoSesionClase.Cancelada && !EsSesionDeCierre(s);
+
     private List<SesionClaseDto> ObtenerSesionesDia(
         DateOnly fecha)
     {
         return _agenda
             .Where(x =>
-                x.Fecha == fecha && (_sesionesAlumno == null || _sesionesAlumno.Contains(x.Id)))
+                x.Fecha == fecha && !EsSesionDeCierre(x)
+                && (_sesionesAlumno == null || _sesionesAlumno.Contains(x.Id)))
             .OrderBy(x =>
                 x.HoraInicio)
             .ToList();
