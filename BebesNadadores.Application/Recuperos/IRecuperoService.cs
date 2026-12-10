@@ -28,6 +28,8 @@ Task<IReadOnlyList<VacanteRecuperoDto>>
         CancellationToken ct = default);
 
 
+    Task RestaurarClaseOriginalAsync(Guid recuperacionId, Guid usuarioId, CancellationToken ct = default);
+
     Task LiberarReservaAsync(
         Guid recuperacionId,
         CancellationToken ct = default);

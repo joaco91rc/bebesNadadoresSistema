@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Components.Authorization;
 using BebesNadadores.Application.Recuperos;
 using BebesNadadores.Application.Recuperos.Dtos;
 using BebesNadadores.Domain.Enums;
@@ -27,6 +29,9 @@ public partial class Recuperos : ComponentBase
     // =========================================================
     // SERVICIOS
     // =========================================================
+
+    [Inject]
+    protected AuthenticationStateProvider AuthState { get; set; } = null!;
 
     [Inject]
     protected IRecuperosService RecuperosService { get; set; } = null!;
@@ -191,7 +196,9 @@ public partial class Recuperos : ComponentBase
                 query = _panel.Vacantes;
             }
 
-            query = query.Where(x => x.Fecha >= Hoy);
+            var hoy = Hoy;
+            var horaActual = TimeOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-3)).DateTime);
+            query = query.Where(x => x.Fecha > hoy || (x.Fecha == hoy && x.HoraInicio > horaActual));
 
             /*
              * El filtro manual de nivel funciona
@@ -725,6 +732,34 @@ public partial class Recuperos : ComponentBase
     // =========================================================
     // LIBERAR RESERVA
     // =========================================================
+
+    protected bool PuedeRestaurarOrigen(RecuperacionActivaDto recupero) =>
+        recupero.PermiteRestaurarOrigen && (recupero.FechaOrigen > Hoy ||
+            (recupero.FechaOrigen == Hoy && recupero.HoraOrigen > TimeOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-3)).DateTime)));
+
+    protected async Task RestaurarOrigenAsync(RecuperacionActivaDto recupero)
+    {
+        if (OperacionEnCurso || !PuedeRestaurarOrigen(recupero) || (ModoFicha && recupero.BebeId != BebeFichaId)) return;
+        try
+        {
+            _liberandoId = recupero.RecuperacionId;
+            _error = null;
+            _mensaje = null;
+            var auth = await AuthState.GetAuthenticationStateAsync();
+            if (!Guid.TryParse(auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var usuarioId))
+                throw new InvalidOperationException("No se pudo identificar al usuario. Volvé a iniciar sesión.");
+            var mensaje = $"¿Restaurar la clase original de {recupero.Bebe} del {recupero.FechaOrigen:dd/MM/yyyy} a las {recupero.HoraOrigen:HH:mm}? Se anulará el recupero y su reserva alternativa, si existe.";
+            if (!await JS.InvokeAsync<bool>("confirm", mensaje)) return;
+            await RecuperosService.RestaurarClaseOriginalAsync(recupero.RecuperacionId, usuarioId);
+            if (_recuperacionSeleccionadaId == recupero.RecuperacionId)
+                LimpiarRecuperoSeleccionado();
+            await CargarAsync();
+            await CargarClasesCompatiblesAsync();
+            _mensaje = $"Clase original restaurada para {recupero.Bebe}. Recupero anulado.";
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _liberandoId = null; }
+    }
 
     protected async Task LiberarReservaAsync(RecuperacionActivaDto recupero)
     {

@@ -15,6 +15,22 @@ public sealed class RecuperosService(
     ITurneraService turneraService)
     : IRecuperosService
     {
+    // La fecha de generación sigue siendo la de la clase original (también
+    // determina el vencimiento). Sólo una ausencia regular con aviso registrada
+    // habilita una fecha de uso anterior, sin alterar ese dato histórico.
+    private static bool PuedeAdelantarse(Recuperacion recuperacion) =>
+        recuperacion.Tipo == TipoRecuperacion.AusenciaConAviso
+        && recuperacion.SesionOrigenId.HasValue
+        && recuperacion.AsistenciaOrigen is { Estado: EstadoAsistencia.AusenteConAviso, EsRecupero: false } ausencia
+        && ausencia.SesionClaseId == recuperacion.SesionOrigenId.Value
+        && ausencia.BebeId == recuperacion.BebeId;
+
+    private static bool PermiteFechaUso(Recuperacion recuperacion, DateOnly fecha) =>
+        fecha >= recuperacion.FechaGeneracion || PuedeAdelantarse(recuperacion);
+
+    private static TimeOnly HoraArgentina() =>
+        TimeOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-3)).DateTime);
+
     // =========================================================
     // PANEL
     // =========================================================
@@ -69,6 +85,7 @@ public sealed class RecuperosService(
                 x.Bebe)
 
             .Include(x => x.NivelOrigen)
+            .Include(x => x.AsistenciaOrigen)
 
             .Include(x =>
                 x.SesionOrigen)
@@ -136,7 +153,8 @@ public sealed class RecuperosService(
 
                     x.SesionUso?.Fecha,
 
-                    x.SesionUso?.HoraInicio))
+                    x.SesionUso?.HoraInicio,
+                    PuedeAdelantarse(x) && x.SesionOrigen is { Estado: EstadoSesionClase.Programada }))
             .ToList();
 
 
@@ -408,6 +426,7 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
 
             .Include(x =>
                 x.SesionOrigen)
+            .Include(x => x.AsistenciaOrigen)
 
             .FirstOrDefaultAsync(
                 x =>
@@ -470,11 +489,9 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
             : desde;
 
 
-    /*
-     * Nunca permitimos usar el recupero antes
-     * de la clase que lo originó.
-     */
-    if (fechaDesde <
+    // Para ausencias avisadas, el recupero puede utilizarse desde hoy,
+    // aunque la clase original sea posterior. Otros tipos conservan su piso.
+    if (!PuedeAdelantarse(recuperacion) && fechaDesde <
         recuperacion.FechaGeneracion)
     {
         fechaDesde =
@@ -518,6 +535,7 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
     // SESIONES
     // =====================================================
 
+    var horaActual = HoraArgentina();
     var query =
         db.SesionesClase
             .AsNoTracking()
@@ -549,6 +567,8 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
                 &&
 
                 destinosCompatibles.Contains(x.NivelId)
+
+                && (x.Fecha > hoy || x.HoraInicio > horaActual)
 
                 &&
 
@@ -793,10 +813,10 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
     }
 
 
-    if (sesion.Fecha < hoy)
+    if (sesion.Fecha < hoy || (sesion.Fecha == hoy && sesion.HoraInicio <= HoraArgentina()))
     {
         throw new InvalidOperationException(
-            "No puede asignar un recupero a una clase pasada.");
+            "No puede asignar un recupero a una clase que ya comenzó.");
     }
 
 
@@ -869,6 +889,8 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
                 x.Recuperacion)
                     .ThenInclude(x =>
                         x!.SesionOrigen)
+            .Include(x => x.Recuperacion)
+                .ThenInclude(x => x!.AsistenciaOrigen)
 
             .Where(x =>
                 (
@@ -896,10 +918,6 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
 
                 &&
                 !x.Recuperacion.SesionUsoId.HasValue
-
-                &&
-                x.Recuperacion.FechaGeneracion <=
-                    sesion.Fecha
 
                 &&
                 (
@@ -935,6 +953,7 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
         .Select(a => a.BebeId).ToListAsync(ct));
     var candidatos =
         solicitudes.Where(x => x.Bebe.Estado == EstadoBebe.Activo && !bebesYaReservados.Contains(x.BebeId))
+            .Where(x => PermiteFechaUso(x.Recuperacion!, sesion.Fecha))
 
             /*
              * Si ya es alumno habitual de este mismo turno,
@@ -1130,6 +1149,7 @@ private static string ObtenerPreferenciaListaEsperaTexto(
                 .Include(x =>
                     x.Bebe)
                 .Include(x => x.SesionOrigen)
+                .Include(x => x.AsistenciaOrigen)
 
                 .FirstOrDefaultAsync(
                     x =>
@@ -1193,10 +1213,10 @@ private static string ObtenerPreferenciaListaEsperaTexto(
         }
 
 
-        if (sesion.Fecha < hoy)
+        if (sesion.Fecha < hoy || (sesion.Fecha == hoy && sesion.HoraInicio <= HoraArgentina()))
         {
             throw new InvalidOperationException(
-                "No puede reservar un recupero en una clase pasada.");
+                "No puede reservar un recupero en una clase que ya comenzó.");
         }
 
 
@@ -1211,8 +1231,7 @@ private static string ObtenerPreferenciaListaEsperaTexto(
         }
 
 
-        if (recuperacion.FechaGeneracion >
-            sesion.Fecha)
+        if (!PermiteFechaUso(recuperacion, sesion.Fecha))
         {
             throw new InvalidOperationException(
                 "No puede utilizar un recupero antes de la clase que lo originó.");
@@ -1331,6 +1350,89 @@ foreach (var solicitud in solicitudesEspera)
         await transaction.CommitAsync(ct);
     }
 
+
+    // Restaurar no es reservar un recupero: devuelve el lugar habitual y
+    // cancela el beneficio y su eventual reserva en una sola transacción.
+    public Task RestaurarClaseOriginalAsync(Guid recuperacionId, Guid usuarioId, CancellationToken ct = default)
+        => ReintentoTransaccional.EjecutarAsync(
+            () => RestaurarClaseOriginalInternoAsync(recuperacionId, usuarioId, ct), ct);
+
+    private async Task RestaurarClaseOriginalInternoAsync(Guid recuperacionId, Guid usuarioId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var recupero = await db.Recuperaciones.Include(x => x.Bebe)
+            .Include(x => x.AsistenciaOrigen).Include(x => x.SesionOrigen).Include(x => x.SesionUso)
+            .FirstOrDefaultAsync(x => x.Id == recuperacionId, ct)
+            ?? throw new InvalidOperationException("El recupero no existe.");
+        if (recupero.Bebe.Estado != EstadoBebe.Activo || !PuedeAdelantarse(recupero)
+            || recupero.Estado is not (EstadoRecuperacion.Disponible or EstadoRecuperacion.Reservada)
+            || recupero.UtilizadaUtc.HasValue)
+            throw new InvalidOperationException("No se puede restaurar esta clase: el recupero no está disponible o ya fue utilizado.");
+
+        var hoy = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
+        var hora = HoraArgentina();
+        bool EsFutura(SesionClase s) => s.Fecha > hoy || (s.Fecha == hoy && s.HoraInicio > hora);
+        var origen = recupero.SesionOrigen;
+        if (origen is null || origen.Estado != EstadoSesionClase.Programada || !EsFutura(origen))
+            throw new InvalidOperationException("La clase original ya comenzó o no está programada.");
+
+        var asistencia = recupero.AsistenciaOrigen!;
+        // El bebé debe seguir perteneciendo a la clase original.
+        var relaciones = await db.InscripcionesTurnos.AsNoTracking().Include(x => x.Inscripcion)
+            .Where(x => x.TurnoId == origen.TurnoId && x.Inscripcion.BebeId == recupero.BebeId)
+            .ToListAsync(ct);
+        var vigentes = relaciones.Where(x => InscripcionValidaEnFecha(x.Inscripcion, origen.Fecha)).ToList();
+        var primeras = await PrimeraClaseExcepcional.ObtenerFechasAsync(db,
+            vigentes.Select(x => x.InscripcionId), origen.Fecha, ct);
+        if (!vigentes.Any(x => !PrimeraClaseExcepcional.TodaviaNoComenzo(primeras, x.InscripcionId, origen.Fecha)))
+            throw new InvalidOperationException("El bebé ya no pertenece a su turno original. Revisá su inscripción.");
+
+        if (await db.Recuperaciones.AnyAsync(x => x.Id != recupero.Id && x.BebeId == recupero.BebeId
+            && (x.SesionOrigenId == origen.Id || x.AsistenciaOrigenId == asistencia.Id)
+            && x.Tipo == TipoRecuperacion.AusenciaConAviso && x.Estado != EstadoRecuperacion.Anulada, ct))
+            throw new InvalidOperationException("Hay otro recupero asociado a la ausencia original. Revisá el historial.");
+        if (await db.Recuperaciones.AnyAsync(x => x.Id != recupero.Id && x.BebeId == recupero.BebeId
+            && x.SesionUsoId == origen.Id && (x.Estado == EstadoRecuperacion.Reservada || x.Estado == EstadoRecuperacion.Utilizada), ct))
+            throw new InvalidOperationException("El bebé ya tiene otro recupero asociado a la clase original.");
+
+        if (recupero.SesionUsoId is Guid destinoId)
+        {
+            if (recupero.SesionUso is null || !EsFutura(recupero.SesionUso)
+                || await db.Asistencias.AnyAsync(x => x.SesionClaseId == destinoId && x.BebeId == recupero.BebeId
+                    && x.EsRecupero && x.Estado != EstadoAsistencia.Pendiente, ct))
+                throw new InvalidOperationException("La clase alternativa ya comenzó o tiene asistencia registrada. No se puede restaurar automáticamente.");
+        }
+        else if (recupero.Estado == EstadoRecuperacion.Reservada)
+            throw new InvalidOperationException("El recupero reservado no tiene clase de destino. Revisá el historial.");
+
+        var ocupacion = await CalculadoraCupoSesion.CalcularAsync(db, origen, ct);
+        if (ocupacion.Libres < 1)
+            throw new InvalidOperationException("La clase original no tiene cupo disponible. Liberá un lugar antes de restaurarla.");
+
+        var ahora = DateTimeOffset.UtcNow;
+        var solicitudes = await db.ListaEspera.Where(x => x.RecuperacionId == recupero.Id
+            && (x.Estado == EstadoListaEspera.Activa || x.Estado == EstadoListaEspera.Notificada
+                || x.Estado == EstadoListaEspera.Asignada)).ToListAsync(ct);
+        foreach (var solicitud in solicitudes)
+            solicitud.Estado = EstadoListaEspera.Cancelada;
+
+        // Mantener el registro y su vínculo histórico, sin ausencia activa.
+        asistencia.Estado = EstadoAsistencia.Pendiente;
+        asistencia.RegistradaUtc = null;
+        asistencia.RegistradaPorUsuarioId = null;
+        asistencia.Observaciones = null;
+        asistencia.ModificadoUtc = ahora;
+        asistencia.ModificadoPorUsuarioId = usuarioId;
+        recupero.Estado = EstadoRecuperacion.Anulada;
+        recupero.SesionUsoId = null;
+        recupero.UtilizadaUtc = null;
+        recupero.ModificadoUtc = ahora;
+        recupero.ModificadoPorUsuarioId = usuarioId;
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
 
     // =========================================================
     // LIBERAR RESERVA

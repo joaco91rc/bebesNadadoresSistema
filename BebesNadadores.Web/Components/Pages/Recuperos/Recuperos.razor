@@ -931,7 +931,22 @@
                         {
                             <span>Consultando únicamente la semana seleccionada.</span>
                         }
+                        @if (recuperoSeleccionado.Tipo == TipoRecuperacion.AusenciaConAviso && recuperoSeleccionado.FechaOrigen > Hoy)
+                        {
+                            <span> Podés adelantar la clase avisada y elegir un horario disponible anterior al @recuperoSeleccionado.FechaOrigen.ToString("dd/MM/yyyy").</span>
+                        }
                     </div>
+                    @if (PuedeRestaurarOrigen(recuperoSeleccionado))
+                    {
+                        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:10px 0">
+                            <button type="button" class="secondary-action" disabled="@OperacionEnCurso"
+                                    @onclick="() => RestaurarOrigenAsync(recuperoSeleccionado)">
+                                <MudIcon Icon="@Icons.Material.Filled.Undo" Size="Size.Small" />
+                                Restaurar clase original · @recuperoSeleccionado.FechaOrigen.ToString("dd/MM")
+                            </button>
+                            <small>Corrige el aviso y anula el recupero sin crear otra reserva.</small>
+                        </div>
+                    }
                     <div class="selected-recovery">
 
                         <div class="selected-recovery-main">
@@ -2007,6 +2022,15 @@
                                 }
 
 
+
+                                @if (PuedeRestaurarOrigen(recupero))
+                                {
+                                    <button type="button" class="secondary-action" disabled="@OperacionEnCurso"
+                                            @onclick="() => RestaurarOrigenAsync(recupero)">
+                                        <MudIcon Icon="@Icons.Material.Filled.Undo" Size="Size.Small" />
+                                        Restaurar clase original
+                                    </button>
+                                }
 
                             </article>
 

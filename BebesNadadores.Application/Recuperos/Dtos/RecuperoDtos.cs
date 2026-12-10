@@ -36,7 +36,8 @@ public sealed record RecuperacionActivaDto(
 
     Guid? SesionUsoId,
     DateOnly? FechaUso,
-    TimeOnly? HoraUso);
+    TimeOnly? HoraUso,
+    bool PermiteRestaurarOrigen = false);
 
 
 // ============================================================
