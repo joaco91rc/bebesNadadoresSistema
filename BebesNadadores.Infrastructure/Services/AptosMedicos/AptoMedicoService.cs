@@ -574,169 +574,85 @@ var configuracion =
     // REGISTRAR REVISACIÓN
     // =========================================================
 
-   public async Task<Guid> RegistrarAsync(
-    GuardarAptoMedicoDto dto,
-    Guid medicoUsuarioId,
-    CancellationToken ct = default)
-{
-    if (dto.BebeId == Guid.Empty)
+    public async Task<Guid> RegistrarAsync(
+        GuardarAptoMedicoDto dto,
+        Guid medicoUsuarioId,
+        CancellationToken ct = default)
     {
-        throw new InvalidOperationException(
-            "Debe indicar el bebé.");
-    }
+        if (dto.BebeId == Guid.Empty)
+            throw new InvalidOperationException("Debe indicar el bebé.");
+        if (medicoUsuarioId == Guid.Empty)
+            throw new InvalidOperationException("No se pudo identificar al usuario médico.");
+        if (dto.FechaRevision == default || dto.VigenciaHasta == default)
+            throw new InvalidOperationException("Debe indicar las fechas de revisión y vigencia.");
+        if (dto.VigenciaHasta < dto.FechaRevision)
+            throw new InvalidOperationException("La vigencia del apto no puede finalizar antes de la revisión.");
+        if (!Enum.IsDefined(dto.Resultado))
+            throw new InvalidOperationException("El resultado médico indicado no es válido.");
+        if (dto.Observaciones?.Trim().Length > 2000)
+            throw new InvalidOperationException("Las observaciones no pueden superar los 2000 caracteres.");
 
-    if (medicoUsuarioId == Guid.Empty)
-    {
-        throw new InvalidOperationException(
-            "No se pudo identificar al usuario médico.");
-    }
-
-    if (dto.FechaRevision == default)
-    {
-        throw new InvalidOperationException(
-            "Debe indicar la fecha de revisión.");
-    }
-
-    if (dto.VigenciaHasta == default)
-    {
-        throw new InvalidOperationException(
-            "Debe indicar la fecha de vigencia.");
-    }
-
-    if (dto.VigenciaHasta < dto.FechaRevision)
-    {
-        throw new InvalidOperationException(
-            "La vigencia del apto no puede finalizar antes de la revisión.");
-    }
-
-
-    await using var db =
-        await factory.CreateDbContextAsync(ct);
-
-
-    var existeBebe =
-        await db.Bebes
-            .AsNoTracking()
-            .AnyAsync(
-                x => x.Id == dto.BebeId,
-                ct);
-
-    if (!existeBebe)
-    {
-        throw new InvalidOperationException(
-            "El bebé indicado no existe.");
-    }
-
-
-    // =========================================================
-    // ¿YA EXISTE UNA REVISIÓN DEL MISMO DÍA?
-    // =========================================================
-    //
-    // Si existe, no generamos otro registro histórico.
-    // Interpretamos que la médica está corrigiendo
-    // la revisión realizada ese mismo día.
-    //
-    // Además, si por la lógica anterior quedaron duplicados,
-    // conservamos uno y eliminamos los demás.
-    // =========================================================
-
-    var revisionesMismaFecha =
-        await db.AptosMedicos
-            .Where(x =>
-                x.BebeId == dto.BebeId
-                &&
-                x.FechaRevision == dto.FechaRevision)
+        await using var db = await factory.CreateDbContextAsync(ct);
+        // Serializa las altas y correcciones del mismo bebé incluso entre
+        // distintas sesiones de Blazor. Tras adquirir el bloqueo, ReadCommitted
+        // permite ver la última revisión guardada por otra transacción.
+        await using var transaction = await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.ReadCommitted, ct);
+        var bloqueados = await db.Bebes.FromSqlInterpolated(
+            $"SELECT * FROM \"Bebes\" WHERE \"Id\"={dto.BebeId} FOR UPDATE")
             .ToListAsync(ct);
+        if (bloqueados.Count == 0)
+            throw new InvalidOperationException("El bebé indicado no existe.");
 
-
-    if (revisionesMismaFecha.Count > 0)
-    {
-        var apto =
-            revisionesMismaFecha[0];
-
-
-        apto.VigenciaHasta =
-            dto.VigenciaHasta;
-
-        apto.Resultado =
-            dto.Resultado;
-
-        apto.Observaciones =
-            Normalizar(
-                dto.Observaciones);
-
-        apto.MedicoUsuarioId =
-            medicoUsuarioId;
-
-
-        // -----------------------------------------------------
-        // LIMPIAR DUPLICADOS GENERADOS ANTES DE ESTA CORRECCIÓN
-        // -----------------------------------------------------
-
-        if (revisionesMismaFecha.Count > 1)
+        AptoMedico? apto = null;
+        if (dto.AptoMedicoId.HasValue)
         {
-            var duplicados =
-                revisionesMismaFecha
-                    .Skip(1)
-                    .ToList();
-
-            db.AptosMedicos.RemoveRange(
-                duplicados);
+            apto = await db.AptosMedicos.SingleOrDefaultAsync(
+                x => x.Id == dto.AptoMedicoId.Value && x.BebeId == dto.BebeId, ct)
+                ?? throw new InvalidOperationException("La revisación indicada no pertenece al bebé o ya no existe.");
         }
 
+        var inicioMes = new DateOnly(dto.FechaRevision.Year, dto.FechaRevision.Month, 1);
+        var finMes = new DateOnly(dto.FechaRevision.Year, dto.FechaRevision.Month,
+            DateTime.DaysInMonth(dto.FechaRevision.Year, dto.FechaRevision.Month));
+        var cambiaMes = apto is null || apto.FechaRevision.Year != dto.FechaRevision.Year
+            || apto.FechaRevision.Month != dto.FechaRevision.Month;
+        // No generar nuevas revisaciones para un mes ocupado. Si existen duplicados
+        // históricos, permitir corregirlos en su propio mes sin borrarlos.
+        if (cambiaMes && await db.AptosMedicos.AnyAsync(x =>
+            x.BebeId == dto.BebeId && x.FechaRevision >= inicioMes
+            && x.FechaRevision <= finMes, ct))
+        {
+            throw new InvalidOperationException(
+                "El bebé ya tiene una revisación registrada en ese mes. Seleccioná Editar en el historial para corregirla.");
+        }
+
+        if (apto is null)
+        {
+            apto = new AptoMedico
+            {
+                BebeId = dto.BebeId,
+                MedicoUsuarioId = medicoUsuarioId,
+                CreadoPorUsuarioId = medicoUsuarioId
+            };
+            db.AptosMedicos.Add(apto);
+        }
+        else
+        {
+            // Conserva el ID, el médico original, la fecha de creación y los adjuntos.
+            apto.ModificadoUtc = DateTimeOffset.UtcNow;
+            apto.ModificadoPorUsuarioId = medicoUsuarioId;
+        }
+
+        apto.FechaRevision = dto.FechaRevision;
+        apto.VigenciaHasta = dto.VigenciaHasta;
+        apto.Resultado = dto.Resultado;
+        apto.Observaciones = Normalizar(dto.Observaciones);
 
         await db.SaveChangesAsync(ct);
-
+        await transaction.CommitAsync(ct);
         return apto.Id;
     }
-
-
-    // =========================================================
-    // NUEVA REVISIÓN
-    // =========================================================
-
-    var nuevoApto =
-        new AptoMedico
-        {
-            Id =
-                Guid.NewGuid(),
-
-            BebeId =
-                dto.BebeId,
-
-            FechaRevision =
-                dto.FechaRevision,
-
-            VigenciaHasta =
-                dto.VigenciaHasta,
-
-            Resultado =
-                dto.Resultado,
-
-            Observaciones =
-                Normalizar(
-                    dto.Observaciones),
-
-            MedicoUsuarioId =
-                medicoUsuarioId,
-
-            DocumentoStorageKey =
-                null,
-
-            DocumentoNombreOriginal =
-                null
-        };
-
-
-    db.AptosMedicos.Add(
-        nuevoApto);
-
-
-    await db.SaveChangesAsync(ct);
-
-
-    return nuevoApto.Id;
-}
 
     // =========================================================
     // MAPEAR BEBÉ

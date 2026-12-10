@@ -69,6 +69,49 @@ private int _mesesVigenciaApto = 1;
     protected string? _errorModal;
 
     protected RevisionFormModel _form = new();
+    protected Guid? _aptoEditandoId;
+
+    protected AptoMedicoHistorialDto? RevisionDelMes => _historial.FirstOrDefault(x =>
+        x.FechaRevision.Year == _form.FechaRevision.Year &&
+        x.FechaRevision.Month == _form.FechaRevision.Month);
+
+    protected bool MesOcupado
+    {
+        get
+        {
+            var original = _historial.FirstOrDefault(x => x.Id == _aptoEditandoId);
+            return RevisionDelMes is not null && (original is null ||
+                original.FechaRevision.Year != _form.FechaRevision.Year ||
+                original.FechaRevision.Month != _form.FechaRevision.Month);
+        }
+    }
+
+    protected void EditarRevision(AptoMedicoHistorialDto item)
+    {
+        if (_guardando) return;
+        _aptoEditandoId = item.Id;
+        _errorModal = null;
+        _form = new RevisionFormModel
+        {
+            FechaRevision = item.FechaRevision,
+            VigenciaHasta = item.VigenciaHasta,
+            Resultado = item.Resultado,
+            Observaciones = item.Observaciones
+        };
+    }
+
+    protected void NuevaRevision()
+    {
+        if (_guardando) return;
+        _aptoEditandoId = null;
+        _errorModal = null;
+        var hoy = ObtenerAhoraArgentina().Fecha;
+        _form = new RevisionFormModel
+        {
+            FechaRevision = hoy,
+            VigenciaHasta = hoy.AddMonths(_mesesVigenciaApto)
+        };
+    }
 
     // =========================================================
     // LISTADOS DERIVADOS
@@ -326,37 +369,17 @@ _mesesVigenciaApto =
     // ABRIR REVISIÓN
     // =========================================================
 
-    protected async Task AbrirRevisionAsync(
-    AptoMedicoBebeDto bebe)
-{
-    _bebeSeleccionado = bebe;
-
-    _errorModal = null;
-
-    _historial = [];
-
-    var hoy =
-        ObtenerAhoraArgentina().Fecha;
-
-    _form =
-        new RevisionFormModel
-        {
-            FechaRevision =
-                hoy,
-
-            VigenciaHasta =
-                hoy.AddMonths(1),
-
-            Resultado =
-                null,
-
-            Observaciones =
-                string.Empty,
-        };
-
-    await CargarHistorialAsync(
-        bebe.BebeId);
-}
+    protected async Task AbrirRevisionAsync(AptoMedicoBebeDto bebe)
+    {
+        _bebeSeleccionado = bebe;
+        _historial = [];
+        NuevaRevision();
+        await CargarHistorialAsync(bebe.BebeId);
+        if (_bebeSeleccionado?.BebeId != bebe.BebeId) return;
+        // Si ya fue revisado en el mes, abrir directamente el registro existente.
+        if (RevisionDelMes is { } existente)
+            EditarRevision(existente);
+    }
 
     private async Task CargarHistorialAsync(Guid bebeId)
     {
@@ -378,12 +401,13 @@ _mesesVigenciaApto =
 
     protected void CerrarRevision()
     {
-        if (_guardando)
+        if (_guardando || _cargandoHistorial)
         {
             return;
         }
 
         _bebeSeleccionado = null;
+        _aptoEditandoId = null;
 
         _historial = [];
 
@@ -396,8 +420,14 @@ _mesesVigenciaApto =
 
     protected async Task GuardarRevisionAsync()
     {
-        if (_bebeSeleccionado is null)
+        if (_bebeSeleccionado is null || _guardando || _cargandoHistorial)
         {
+            return;
+        }
+
+        if (MesOcupado)
+        {
+            _errorModal = "Ya existe una revisación en ese mes. Editá el registro desde el historial.";
             return;
         }
 
@@ -435,11 +465,13 @@ _mesesVigenciaApto =
             }
 
             var bebeNombre = _bebeSeleccionado.Bebe;
+            var editando = _aptoEditandoId.HasValue;
 
             await AptoMedicoService.RegistrarAsync(
                 new GuardarAptoMedicoDto
                 {
                     BebeId = _bebeSeleccionado.BebeId,
+                    AptoMedicoId = _aptoEditandoId,
 
                     FechaRevision = _form.FechaRevision,
 
@@ -456,7 +488,8 @@ _mesesVigenciaApto =
 
             _historial = [];
 
-            _mensaje = $"Revisación médica registrada para {bebeNombre}.";
+            _aptoEditandoId = null;
+            _mensaje = $"Revisación médica {(editando ? "corregida" : "registrada")} para {bebeNombre}.";
 
             await CargarTodoAsync();
         }
@@ -474,20 +507,16 @@ _mesesVigenciaApto =
     // FECHAS FORMULARIO
     // =========================================================
 
-private Task CambiarFechaRevisionAsync(
-    DateOnly fecha)
-{
-    _form.FechaRevision =
-        fecha;
-
-    // Vigencia mensual.
-    _form.VigenciaHasta =
-    fecha.AddMonths(
-        _mesesVigenciaApto);
-
-    return Task.CompletedTask;
-}
-
+    private Task CambiarFechaRevisionAsync(DateOnly fecha)
+    {
+        if (_guardando) return Task.CompletedTask;
+        _form.FechaRevision = fecha;
+        // Al editar, conservar la vigencia ya registrada salvo que quede inválida.
+        if (!_aptoEditandoId.HasValue || _form.VigenciaHasta < fecha)
+            _form.VigenciaHasta = fecha.AddMonths(_mesesVigenciaApto);
+        _errorModal = null;
+        return Task.CompletedTask;
+    }
 
 private Task CambiarVigenciaHastaAsync(
     DateOnly fecha)

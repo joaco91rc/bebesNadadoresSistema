@@ -313,7 +313,7 @@
              Size="Size.Small" />
 
     <span class="review-button-text">
-        Revisar
+        Revisar / editar
     </span>
 </button>
                                                     </div>
@@ -478,7 +478,7 @@
              Size="Size.Small" />
 
     <span class="review-button-text">
-        Revisar
+        Revisar / editar
     </span>
 </button>
                                     </td>
@@ -505,13 +505,13 @@
                     <span class="modal-eyebrow">REVISACIÓN MÉDICA</span>
                     <h2>@_bebeSeleccionado.Bebe</h2>
                     <p>
-                        Registrá el resultado del control y su vigencia.
+                        Registrá una revisación mensual o corregí un apto existente.
                     </p>
                 </div>
 
                 <button type="button"
                         class="modal-close"
-                        disabled="@_guardando"
+                        disabled="@(_guardando || _cargandoHistorial)"
                         @onclick="CerrarRevision">
                     <MudIcon Icon="@Icons.Material.Filled.Close" />
                 </button>
@@ -608,18 +608,26 @@
                         else
                         {
                             <div class="history-list">
-                                @foreach (var item in _historial.Take(4))
+                                @foreach (var item in _historial)
                                 {
-                                    <div class="history-item">
+                                    <div class="history-item @(_aptoEditandoId == item.Id ? "editing" : "")" @key="item.Id">
                                         <div>
                                             <strong>@item.FechaRevision.ToString("dd/MM/yyyy")</strong>
                                             <span>
                                                 hasta @item.VigenciaHasta.ToString("dd/MM/yyyy")
                                             </span>
                                         </div>
-                                        <span class="result-badge @ObtenerClaseResultado(item.Resultado)">
-                                            @ObtenerTextoResultado(item.Resultado)
-                                        </span>
+                                        <div class="history-item-actions">
+                                            <span class="result-badge @ObtenerClaseResultado(item.Resultado)">
+                                                @ObtenerTextoResultado(item.Resultado)
+                                            </span>
+                                            <button type="button" class="history-edit" title="@($"Editar revisación del {item.FechaRevision:dd/MM/yyyy}")"
+                                                    aria-label="Editar revisación" disabled="@_guardando"
+                                                    @onclick="() => EditarRevision(item)">
+                                                <MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" />
+                                                Editar
+                                            </button>
+                                        </div>
                                     </div>
                                 }
                             </div>
@@ -629,11 +637,15 @@
 
                 <section class="review-form">
                     <div class="form-section-heading">
-                        <span>NUEVA REVISACIÓN</span>
-                        <h3>Resultado del control</h3>
-                        <p>
-                            Seleccioná expresamente el resultado de esta revisación.
-                        </p>
+                        <span>@(_aptoEditandoId.HasValue ? "EDITAR REVISACIÓN" : "NUEVA REVISACIÓN")</span>
+                        <h3>@(_aptoEditandoId.HasValue ? "Corregir apto registrado" : "Resultado del control")</h3>
+                        <p>@(_aptoEditandoId.HasValue ? "Los cambios se guardan en el mismo registro." : "Seleccioná expresamente el resultado de esta revisación.")</p>
+                        @if (_aptoEditandoId.HasValue)
+                        {
+                            <button type="button" class="history-edit new-review" disabled="@_guardando" @onclick="NuevaRevision">
+                                <MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" /> Nueva revisación
+                            </button>
+                        }
                     </div>
 
                     <div class="result-options">
@@ -669,6 +681,7 @@
 
         <BnDatePicker Value="@_form.FechaRevision"
                       ValueChanged="CambiarFechaRevisionAsync"
+                      Disabled="@(_guardando || _cargandoHistorial)"
                       Placeholder="Seleccionar fecha" />
     </div>
 
@@ -678,6 +691,7 @@
 
         <BnDatePicker Value="@_form.VigenciaHasta"
                       ValueChanged="CambiarVigenciaHastaAsync"
+                      Disabled="@(_guardando || _cargandoHistorial)"
                       MinDate="@_form.FechaRevision"
                       Placeholder="Seleccionar vigencia" />
     </div>
@@ -695,6 +709,15 @@
 
 </div>
 
+                    @if (MesOcupado && RevisionDelMes is { } registrada)
+                    {
+                        <div class="medical-note month-warning">
+                            <MudIcon Icon="@Icons.Material.Filled.Info" Size="Size.Small" />
+                            <span>Ya existe una revisación en este mes (@registrada.FechaRevision.ToString("dd/MM/yyyy")).</span>
+                            <button type="button" class="history-edit" disabled="@_guardando" @onclick="() => EditarRevision(registrada)">Editar existente</button>
+                        </div>
+                    }
+
                     @if (!string.IsNullOrWhiteSpace(_errorModal))
                     {
                         <div class="form-error">
@@ -708,7 +731,7 @@
                         <MudIcon Icon="@Icons.Material.Filled.Info"
                                  Size="Size.Small" />
                         <span>
-                            Cada control crea un nuevo registro y conserva el historial anterior.
+                            Se permite una revisación por bebé y mes calendario. Las correcciones no crean otro registro.
                         </span>
                     </div>
                 </section>
@@ -717,14 +740,14 @@
             <div class="modal-actions">
                 <button type="button"
                         class="secondary-action"
-                        disabled="@_guardando"
+                        disabled="@(_guardando || _cargandoHistorial)"
                         @onclick="CerrarRevision">
                     Cancelar
                 </button>
 
                 <button type="button"
                         class="primary-action"
-                        disabled="@_guardando"
+                        disabled="@(_guardando || _cargandoHistorial || MesOcupado)"
                         @onclick="GuardarRevisionAsync">
                     @if (_guardando)
                     {
@@ -736,7 +759,7 @@
                         <MudIcon Icon="@Icons.Material.Filled.Save"
                                  Size="Size.Small" />
                     }
-                    Guardar revisación
+                    @(_aptoEditandoId.HasValue ? "Guardar cambios" : "Guardar revisación")
                 </button>
             </div>
         </div>
