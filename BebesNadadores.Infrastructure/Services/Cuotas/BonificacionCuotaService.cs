@@ -13,7 +13,14 @@ public sealed class BonificacionCuotaService(IDbContextFactory<AppDbContext> fac
     public Task BonificarAsync(Guid cuotaId, decimal importe, string motivo, Guid usuarioId, CancellationToken ct = default)
         => ReintentoTransaccional.EjecutarAsync(() => BonificarInternoAsync(cuotaId, importe, motivo, usuarioId, ct), ct);
 
-    private async Task BonificarInternoAsync(Guid cuotaId, decimal importe, string motivo, Guid usuarioId, CancellationToken ct)
+    public Task AplicarDescuentoAsync(Guid cuotaId, Guid bebeId, decimal importe, decimal importeEsperado, decimal saldoEsperado, string motivo, Guid usuarioId, CancellationToken ct = default)
+    {
+        if (bebeId == Guid.Empty) throw new InvalidOperationException("Alumno inválido.");
+        return ReintentoTransaccional.EjecutarAsync(() => BonificarInternoAsync(cuotaId, importe, motivo, usuarioId, ct, bebeId, importeEsperado, saldoEsperado), ct);
+    }
+
+    private async Task BonificarInternoAsync(Guid cuotaId, decimal importe, string motivo, Guid usuarioId, CancellationToken ct,
+        Guid? bebeId = null, decimal? importeEsperado = null, decimal? saldoEsperado = null)
     {
         if (cuotaId == Guid.Empty || usuarioId == Guid.Empty) throw new InvalidOperationException("Cuota o usuario inválido.");
         if (importe <= 0 || decimal.Round(importe, 2) != importe) throw new InvalidOperationException("La bonificación debe ser mayor a cero y tener como máximo dos decimales.");
@@ -22,13 +29,19 @@ public sealed class BonificacionCuotaService(IDbContextFactory<AppDbContext> fac
 
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var trx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
-        var cuota = await db.Cuotas.Include(x => x.Imputaciones)
+        var cuota = await db.Cuotas.Include(x => x.Inscripcion).Include(x => x.Imputaciones).ThenInclude(x => x.Pago)
             .FirstOrDefaultAsync(x => x.Id == cuotaId, ct)
             ?? throw new InvalidOperationException("La cuota no existe.");
         if (cuota.Estado == EstadoCuota.Anulada) throw new InvalidOperationException("No se puede bonificar una cuota anulada.");
         var pagado = cuota.Imputaciones.Sum(x => x.Importe);
         var saldo = Math.Max(0m, cuota.Importe - pagado);
-        if (importe > saldo) throw new InvalidOperationException($"La bonificación no puede superar el saldo pendiente ({saldo:N2}).");
+        if (bebeId.HasValue && cuota.Inscripcion.BebeId != bebeId.Value)
+            throw new InvalidOperationException("La cuota no corresponde al bebé seleccionado.");
+        if (cuota.Imputaciones.Any(x => x.Pago.AnuladoUtc != null))
+            throw new InvalidOperationException("Hay imputaciones de pagos anulados. Regularizalas antes de aplicar el descuento.");
+        if ((importeEsperado.HasValue && cuota.Importe != importeEsperado.Value) || (saldoEsperado.HasValue && saldo != saldoEsperado.Value))
+            throw new InvalidOperationException("La cuota o sus pagos cambiaron. Actualizá la cuenta antes de aplicar el descuento.");
+        if (importe > saldo) throw new InvalidOperationException($"El descuento no puede superar el saldo pendiente ({saldo:N2}).");
 
         cuota.Importe -= importe;
         cuota.ModificadoUtc = DateTimeOffset.UtcNow;

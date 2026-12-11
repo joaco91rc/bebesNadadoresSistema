@@ -11,20 +11,20 @@
 @inject AuthenticationStateProvider Auth
 @inject Microsoft.JSInterop.IJSRuntime JS
 
-<PageTitle>Control de bonificaciones | Bebés Nadadores</PageTitle>
+<PageTitle>Control de descuentos | Bebés Nadadores</PageTitle>
 <div class="bn-bonificaciones">
     <header class="bn-header">
         <div>
             <small>FINANZAS · AUDITORÍA</small>
-            <h1>Control de cuotas bonificadas</h1>
-            <p>Las bonificaciones reducen cuotas, pero no generan ingresos en caja ni en el banco.</p>
+            <h1>Control de descuentos de cuotas</h1>
+            <p>Los descuentos reducen cuotas, pero no generan ingresos en caja ni en el banco.</p>
         </div>
         <a href="/pagos" class="bn-link">Volver a Pagos</a>
     </header>
     @if (!string.IsNullOrWhiteSpace(_error)) { <p class="bn-error">@_error</p> }
     @if (!string.IsNullOrWhiteSpace(_mensaje)) { <p class="bn-ok">@_mensaje</p> }
     <section class="bn-filters">
-        <label>Mes bonificado
+        <label>Mes de la cuota
             <input type="month" value="@_periodoTexto" @onchange="PeriodoCambioAsync" />
         </label>
         <button type="button" @onclick="MostrarTodosAsync">Todos los períodos</button>
@@ -33,20 +33,20 @@
         </label>
         <button type="button" @onclick="CargarAsync" disabled="@_cargando">Actualizar</button>
     </section>
-    @if (_cargando) { <p>Cargando bonificaciones...</p> }
+    @if (_cargando) { <p>Cargando descuentos...</p> }
     else
     {
         <section class="bn-stats">
-            <article><small>Bonificaciones vigentes</small><strong>@Visibles.Count(x => !x.Anulada)</strong></article>
-            <article><small>Importe bonificado</small><strong>@Moneda(Visibles.Where(x => !x.Anulada).Sum(x => x.Importe))</strong></article>
+            <article><small>Descuentos vigentes</small><strong>@Visibles.Count(x => !x.Anulada)</strong></article>
+            <article><small>Importe descontado</small><strong>@Moneda(Visibles.Where(x => !x.Anulada).Sum(x => x.Importe))</strong></article>
             <article><small>Reversiones registradas</small><strong>@Visibles.Count(x => x.Anulada)</strong></article>
         </section>
-        @if (Visibles.Count == 0) { <p class="bn-empty">No hay bonificaciones para los filtros seleccionados.</p> }
+        @if (Visibles.Count == 0) { <p class="bn-empty">No hay descuentos para los filtros seleccionados.</p> }
         else
         {
             <div class="bn-table-scroll">
                 <table class="bn-table">
-                    <thead><tr><th>Bebé</th><th>Período</th><th>Bonificación</th><th>Motivo</th><th>Registrada</th><th>Usuario</th><th>Estado</th><th>Acción</th></tr></thead>
+                    <thead><tr><th>Bebé</th><th>Período</th><th>Descuento</th><th>Motivo</th><th>Registrada</th><th>Usuario</th><th>Estado</th><th>Acción</th></tr></thead>
                     <tbody>
                         @foreach (var b in Visibles)
                         {
@@ -124,7 +124,7 @@
         try
         {
             await Permisos.ExigirAsync(PoliticasSistema.SoloAdministrador);
-            var motivo = await JS.InvokeAsync<string?>("prompt", $"Motivo para revertir la bonificación de {item.Bebe}:");
+            var motivo = await JS.InvokeAsync<string?>("prompt", $"Motivo para revertir el descuento de {item.Bebe}:");
             if (motivo is null) return;
             var estado = await Auth.GetAuthenticationStateAsync();
             var idTexto = estado.User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -132,7 +132,7 @@
             _revirtiendo = true;
             await Bonificaciones.RevertirAsync(item.Id, motivo, usuarioId);
             await CargarAsync();
-            _mensaje = "Bonificación revertida. El saldo de la cuota fue actualizado y la auditoría se conserva.";
+            _mensaje = "Descuento revertido. El saldo de la cuota fue actualizado y la auditoría se conserva.";
         }
         catch (Exception ex) { _error = Errores.Mensaje(ex); }
         finally { _revirtiendo = false; }

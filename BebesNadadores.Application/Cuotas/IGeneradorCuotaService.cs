@@ -4,6 +4,9 @@ namespace BebesNadadores.Application.Cuotas;
 
 public interface IGeneradorCuotasService
 {
+    Task<RecalculoCuotaDto> PrevisualizarRecalculoAsync(Guid bebeId, Guid cuotaId, CancellationToken ct = default);
+    Task AplicarRecalculoAsync(RecalculoCuotaDto esperado, Guid usuarioId, CancellationToken ct = default);
+
     Task<GeneracionCuotaIndividualDto> GenerarParaBebeAsync(
         Guid bebeId,
         DateOnly periodo,

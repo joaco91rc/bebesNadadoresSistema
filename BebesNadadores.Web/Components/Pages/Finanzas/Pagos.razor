@@ -85,6 +85,7 @@
 
             @if (!ModoFicha)
         {
+<a href="/pagos/bonificaciones" class="secondary-action">Historial de descuentos</a>
 <a href="/pagos/comprobantes/mes" class="secondary-action" data-enhance-nav="false">Descargar recibos del mes (ZIP)</a>
             <AuthorizeView Policy="@PoliticasSistema.SoloAdministrador">
 
@@ -577,8 +578,8 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
 
                                                 @if (cuota.ImporteBonificado > 0)
                                                 {
-                                                    <small class="bn-bonif-chip" title="La bonificación no es un pago ni ingreso a caja">
-                                                        Bonificada @FormatearMoneda(cuota.ImporteBonificado)
+                                                    <small class="bn-bonif-chip" title="El descuento no es un pago ni ingreso a caja">
+                                                        Descuento @FormatearMoneda(cuota.ImporteBonificado)
                                                         · Original @FormatearMoneda(cuota.ImporteOriginal)
                                                     </small>
                                                 }
@@ -671,6 +672,11 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
                                             }
                                             else
                                             {
+                                                <button type="button" class="void-action recalculate-fee"
+                                                        title="Recalcular importe de esta cuota" aria-label="Recalcular cuota"
+                                                        disabled="@_recalculando" @onclick="() => AbrirRecalculoAsync(cuota)">
+                                                    <MudIcon Icon="@Icons.Material.Filled.Calculate" Size="Size.Small" />
+                                                </button>
                                                 <button type="button"
                                                         class="void-action"
                                                         title="Anular cuota (deja de cobrarse; no devuelve dinero)"
@@ -1125,7 +1131,7 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
     </div>
 }
 
-@if (_modalPago &&
+@if (_modalPago && !_modalDescuento &&
      _cuenta is not null)
 {
     <div class="modal-overlay"
@@ -1182,6 +1188,9 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
 
             <div class="bn-payment-choice">
                 <strong>Tipo de operación: Cobro</strong>
+                <button type="button" class="secondary-action" disabled="@(_procesandoPago || _cargandoPreview || !_cuenta.Cuotas.Any(x => x.Estado != EstadoCuota.Anulada && x.Saldo > 0))" @onclick="AbrirDescuento">
+                    <MudIcon Icon="@Icons.Material.Filled.LocalOffer" Size="Size.Small" /> Descuento
+                </button>
             </div>
             <div class="modal-body">
 
@@ -1652,6 +1661,94 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
 
         </section>
 
+    </div>
+}
+
+@if (_modalDescuento && _cuenta is not null)
+{
+    <div class="modal-overlay" @onclick="CerrarDescuento">
+        <section class="payment-modal bn-simple-modal" role="dialog" aria-modal="true" aria-label="Descuento de cuota" @onclick:stopPropagation="true">
+            <header class="modal-header">
+                <div><span>CUENTA CORRIENTE · DESCUENTO PUNTUAL</span><h2>Aplicar descuento</h2><p>@_cuenta.NombreCompleto</p></div>
+                <button type="button" class="modal-close" disabled="@_guardandoDescuento" @onclick="CerrarDescuento" aria-label="Cerrar">✕</button>
+            </header>
+            <div class="modal-body bn-bonif-form">
+                @if (_errorDescuento is not null) { <div class="modal-error">@_errorDescuento</div> }
+                <div class="form-field full">
+                    <label>Cuota a descontar</label>
+                    <select value="@(_cuotaDescuentoId?.ToString() ?? string.Empty)" @onchange="CambiarCuotaDescuento" disabled="@_guardandoDescuento">
+                        @foreach (var cuota in _cuenta.Cuotas.Where(x => x.Estado != EstadoCuota.Anulada && x.Saldo > 0).OrderBy(x => x.Periodo))
+                        {
+                            <option value="@cuota.Id">@FormatearPeriodo(cuota.Periodo) — @FormatearMoneda(cuota.Saldo) pendiente</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-field full">
+                    <label>Descuento de monto fijo ($)</label>
+                    <div class="money-input large"><span>$</span><input type="number" min="0.01" step="0.01" value="@_importeDescuento.ToString(System.Globalization.CultureInfo.InvariantCulture)" @oninput="CambiarImporteDescuento" disabled="@_guardandoDescuento" /></div>
+                </div>
+                <div class="form-field full"><label>Motivo (opcional)</label><textarea maxlength="500" @bind="_motivoDescuento" @bind:event="oninput" disabled="@_guardandoDescuento" placeholder="Ej.: atención comercial"></textarea></div>
+                @if (CuotaDescuento is { } seleccionada)
+                {
+                    <div class="recalc-summary">
+                        <div><span>Importe de cuota</span><b>@FormatearMoneda(seleccionada.Importe)</b></div>
+                        <div><span>Ya pagado</span><b>@FormatearMoneda(seleccionada.ImportePagado)</b></div>
+                        <div><span>Saldo actual</span><b>@FormatearMoneda(seleccionada.Saldo)</b></div>
+                        <div><span>Descuento</span><b>− @FormatearMoneda(_importeDescuento)</b></div>
+                        @if (_importeDescuento >= 0 && _importeDescuento <= seleccionada.Saldo)
+                        {
+                            <div><span>Nuevo importe de cuota</span><b>@FormatearMoneda(seleccionada.Importe - _importeDescuento)</b></div>
+                            <div class="recalc-total"><span>Nuevo saldo a cobrar</span><b>@FormatearMoneda(seleccionada.Saldo - _importeDescuento)</b></div>
+                        }
+                        else { <small>El descuento debe ser positivo y no puede superar el saldo pendiente.</small> }
+                    </div>
+                }
+                <p class="bn-bonif-note">Al confirmar, se reduce únicamente esta cuota. No se registra un pago, ingreso a caja ni saldo a favor. Si queda saldo, podés continuar con el cobro.</p>
+            </div>
+            <footer class="modal-footer">
+                <button type="button" class="cancel-action" disabled="@_guardandoDescuento" @onclick="CerrarDescuento">Volver al cobro</button>
+                <button type="button" class="primary-action" disabled="@(!PuedeAplicarDescuento)" @onclick="AplicarDescuentoAsync">@(_guardandoDescuento ? "Aplicando…" : "Aplicar descuento")</button>
+            </footer>
+        </section>
+    </div>
+}
+
+@if (_modalRecalculo && _cuenta is not null)
+{
+    <div class="modal-overlay" @onclick="CerrarRecalculo">
+        <section class="payment-modal bn-simple-modal" role="dialog" aria-modal="true" aria-label="Recalcular cuota" @onclick:stopPropagation="true">
+            <header class="modal-header">
+                <div><span>CUENTA CORRIENTE · AJUSTE INDIVIDUAL</span><h2>Recalcular cuota</h2><p>@_cuenta.NombreCompleto</p></div>
+                <button type="button" class="modal-close" disabled="@_recalculando" @onclick="CerrarRecalculo">✕</button>
+            </header>
+            <div class="modal-body">
+                @if (_errorRecalculo is not null) { <div class="modal-error">@_errorRecalculo</div> }
+                @if (_recalculo is { } vista)
+                {
+                    <div class="recalc-summary">
+                        <strong>@FormatearPeriodo(vista.Periodo)</strong>
+                        <div><span>Tarifa del plan original</span><b>@FormatearMoneda(vista.Tarifa)</b></div>
+                        <div><span>Descuento @(vista.MotivoDescuento ?? "de inscripción")</span><b>− @FormatearMoneda(vista.Descuento)</b></div>
+                        <div><span>Beca del período</span><b>− @FormatearMoneda(vista.ImporteBeca)</b></div>
+                        @if (vista.MediaCuota) { <small>Se conserva la modalidad de media cuota.</small> }
+                        @if (vista.DescuentoPuntual > 0) { <div><span>Descuentos puntuales registrados</span><b>− @FormatearMoneda(vista.DescuentoPuntual)</b></div> }
+                        <small>Beneficios de la inscripción iniciada el @(vista.InicioInscripcionDescuento.ToString("dd/MM/yyyy")).</small>
+                        <div><span>Importe actual</span><b>@FormatearMoneda(vista.ImporteAnterior)</b></div>
+                        <div class="recalc-total"><span>Nuevo importe</span><b>@FormatearMoneda(vista.ImporteNuevo)</b></div>
+                        <div><span>Ya pagado</span><b>@FormatearMoneda(vista.Pagado)</b></div>
+                        <div><span>Nuevo saldo pendiente</span><b>@FormatearMoneda(vista.SaldoNuevo)</b></div>
+                    </div>
+                    @if (vista.ImporteNuevo < vista.Pagado) { <div class="modal-error">El nuevo importe es menor que lo ya pagado. No se modificará la cuota ni se generará saldo a favor.</div> }
+                    else if (vista.ImporteNuevo == vista.ImporteAnterior) { <p>La cuota ya tiene el importe correcto.</p> }
+                    <small>Solo cambia esta cuota. No modifica pagos, imputaciones, fecha de vencimiento ni otras cuotas. Verificá el importe antes de confirmar.</small>
+                }
+                else if (_recalculando) { <p>Calculando importe…</p> }
+            </div>
+            <footer class="modal-footer">
+                <button type="button" class="cancel-action" disabled="@_recalculando" @onclick="CerrarRecalculo">Cerrar</button>
+                <button type="button" class="primary-action" disabled="@(_recalculando || _recalculo?.PermiteAplicar != true)" @onclick="ConfirmarRecalculoAsync">Confirmar recálculo</button>
+            </footer>
+        </section>
     </div>
 }
 

@@ -39,6 +39,131 @@ public partial class Pagos : ComponentBase
 
     [Inject] private IGeneradorCuotasService GeneradorCuotas { get; set; } = default!;
 
+    private BebesNadadores.Application.Cuotas.Dtos.RecalculoCuotaDto? _recalculo;
+    private bool _modalRecalculo, _recalculando;
+    private string? _errorRecalculo;
+    private async Task AbrirRecalculoAsync(CuotaCuentaCorrienteDto cuota)
+    {
+        if (_cuenta is null || _recalculando) return;
+        _modalRecalculo = true;
+        _recalculando = true;
+        _recalculo = null;
+        _errorRecalculo = null;
+        try
+        {
+            await PermisosRevision.ExigirAsync(PoliticasSistema.GestionCaja);
+            _recalculo = await GeneradorCuotas.PrevisualizarRecalculoAsync(_cuenta.BebeId, cuota.Id);
+        }
+        catch (Exception ex) { _errorRecalculo = Errores.Mensaje(ex); }
+        finally { _recalculando = false; }
+    }
+    private void CerrarRecalculo() { if (!_recalculando) { _modalRecalculo = false; _recalculo = null; } }
+    private async Task ConfirmarRecalculoAsync()
+    {
+        if (_recalculando || _recalculo is not { PermiteAplicar: true } vista || _cuenta?.BebeId != vista.BebeId) return;
+        _recalculando = true;
+        _errorRecalculo = null;
+        try
+        {
+            await PermisosRevision.ExigirAsync(PoliticasSistema.GestionCaja);
+            await GeneradorCuotas.AplicarRecalculoAsync(vista, await ObtenerUsuarioIdAsync());
+            _modalRecalculo = false;
+            _recalculo = null;
+            await RecargarDespuesDePagoAsync();
+            _mensaje = $"Cuota {FormatearPeriodo(vista.Periodo)} recalculada correctamente.";
+        }
+        catch (Exception ex) { if (_modalRecalculo) _errorRecalculo = Errores.Mensaje(ex); else _error = Errores.Mensaje(ex); }
+        finally { _recalculando = false; }
+    }
+
+    [Inject] private IBonificacionCuotaService ServicioDescuentos { get; set; } = default!;
+    private bool _modalDescuento, _guardandoDescuento;
+    private Guid? _cuotaDescuentoId;
+    private decimal _importeDescuento;
+    private string _motivoDescuento = string.Empty;
+    private string? _errorDescuento;
+    private CuotaCuentaCorrienteDto? CuotaDescuento => _cuenta?.Cuotas.FirstOrDefault(x => x.Id == _cuotaDescuentoId && x.Estado != EstadoCuota.Anulada && x.Saldo > 0);
+    private bool PuedeAplicarDescuento => !_guardandoDescuento && CuotaDescuento is { } cuota
+        && _importeDescuento > 0 && _importeDescuento <= cuota.Saldo && decimal.Round(_importeDescuento, 2) == _importeDescuento;
+
+    private void AbrirDescuento()
+    {
+        if (_cuenta is null || !_modalPago || _procesandoPago || _cargandoPreview || _guardandoDescuento) return;
+        var pendientes = _cuenta.Cuotas.Where(x => x.Estado != EstadoCuota.Anulada && x.Saldo > 0).OrderBy(x => x.Periodo).ToList();
+        _cuotaDescuentoId = (pendientes.FirstOrDefault(x => x.Id == _pagoForm.CuotaIdObjetivo) ?? pendientes.FirstOrDefault())?.Id;
+        if (!_cuotaDescuentoId.HasValue) return;
+        _importeDescuento = 0m;
+        _motivoDescuento = string.Empty;
+        _errorDescuento = null;
+        _modalDescuento = true;
+    }
+
+    private void CambiarCuotaDescuento(ChangeEventArgs e)
+    {
+        _cuotaDescuentoId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        _importeDescuento = 0m;
+        _errorDescuento = null;
+    }
+
+    private void CambiarImporteDescuento(ChangeEventArgs e)
+    {
+        var texto = e.Value?.ToString();
+        if (!decimal.TryParse(texto, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out _importeDescuento)
+            && !decimal.TryParse(texto, NumberStyles.AllowDecimalPoint, CultureInfo.GetCultureInfo("es-AR"), out _importeDescuento))
+            _importeDescuento = 0m;
+        _errorDescuento = null;
+    }
+
+    private void CerrarDescuento()
+    {
+        if (!_guardandoDescuento) _modalDescuento = false;
+    }
+
+    private async Task AplicarDescuentoAsync()
+    {
+        if (!PuedeAplicarDescuento || CuotaDescuento is not { } cuota || _cuenta is not { } cuenta || cuenta.BebeId != _pagoForm.BebeId) return;
+        _guardandoDescuento = true;
+        _errorDescuento = null;
+        var aplicado = false;
+        try
+        {
+            await PermisosRevision.ExigirAsync(PoliticasSistema.GestionCaja);
+            await ServicioDescuentos.AplicarDescuentoAsync(cuota.Id, cuenta.BebeId, _importeDescuento, cuota.Importe, cuota.Saldo,
+                _motivoDescuento, await ObtenerUsuarioIdAsync());
+            aplicado = true;
+            _modalDescuento = false;
+            _mensaje = $"Descuento de {FormatearMoneda(_importeDescuento)} aplicado a {FormatearPeriodo(cuota.Periodo)}. No se registró ningún cobro.";
+            await RecargarDespuesDePagoAsync();
+            var actual = _cuenta?.Cuotas.SingleOrDefault(x => x.Id == cuota.Id);
+            if (actual is null || _cuenta?.BebeId != cuenta.BebeId)
+                throw new InvalidOperationException("No se pudo actualizar la cuota.");
+            if (actual.Saldo <= 0)
+            {
+                _modalPago = false;
+                _preview = null;
+                _errorPago = null;
+            }
+            else
+            {
+                _pagoForm.CuotaIdObjetivo = actual.Id;
+                _pagoForm.Importe = actual.Saldo;
+                await ActualizarPreviewAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            if (aplicado)
+            {
+                _modalPago = false;
+                _modalDescuento = false;
+                _preview = null;
+                _error = "El descuento se guardó, pero no se pudo actualizar la cuenta. Actualizá antes de volver a cobrar. " + Errores.Mensaje(ex);
+            }
+            else _errorDescuento = Errores.Mensaje(ex);
+        }
+        finally { _guardandoDescuento = false; }
+    }
+
     private int _cantidadAdelanto = 1;
     private bool _modalAdelanto;
     private bool _guardandoAdelanto;
@@ -637,7 +762,7 @@ protected sealed class MovimientoCuentaViewModel
     {
         get
         {
-            if (_procesandoPago)
+            if (_procesandoPago || _modalDescuento || _guardandoDescuento)
                 return false;
 
 
@@ -682,7 +807,7 @@ protected sealed class MovimientoCuentaViewModel
      */
     [Parameter] public Guid? BebeFichaId { get; set; }
     private bool ModoFicha => BebeFichaId.HasValue;
-    public bool OperacionEnCurso => _procesandoPago || _guardandoAdelanto || _confirmandoRevision || _anulacion is not null || _modalPago || _modalAdelanto;
+    public bool OperacionEnCurso => _modalDescuento || _guardandoDescuento || _modalRecalculo || _recalculando || _procesandoPago || _guardandoAdelanto || _confirmandoRevision || _anulacion is not null || _modalPago || _modalAdelanto;
 
     [SupplyParameterFromQuery(Name = "bebe")]
     public Guid? BebeQuery { get; set; }
@@ -1228,7 +1353,7 @@ protected async Task LimpiarBusquedaAsync()
     protected async Task RegistrarPagoAsync()
     {
         // Evita pagos duplicados por doble click en conexiones lentas.
-        if (_cuenta is null || _procesandoPago)
+        if (_cuenta is null || _procesandoPago || _modalDescuento || _guardandoDescuento)
             return;
 
 

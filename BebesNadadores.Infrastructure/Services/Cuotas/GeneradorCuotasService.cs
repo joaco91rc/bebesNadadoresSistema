@@ -15,6 +15,77 @@ public sealed class GeneradorCuotasService(
     IConfiguracionSistemaService configuracionService
 ) : IGeneradorCuotasService
 {
+    public async Task<RecalculoCuotaDto> PrevisualizarRecalculoAsync(Guid bebeId, Guid cuotaId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var trx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        var (_, vista) = await CalcularRecalculoAsync(db, bebeId, cuotaId, ct);
+        await trx.CommitAsync(ct);
+        return vista;
+    }
+
+    public Task AplicarRecalculoAsync(RecalculoCuotaDto esperado, Guid usuarioId, CancellationToken ct = default)
+        => ReintentoTransaccional.EjecutarAsync(async () =>
+        {
+            if (usuarioId == Guid.Empty) throw new InvalidOperationException("Usuario inválido.");
+            await using var db = await factory.CreateDbContextAsync(ct);
+            await using var trx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            var (cuota, actual) = await CalcularRecalculoAsync(db, esperado.BebeId, esperado.CuotaId, ct);
+            if (actual != esperado) throw new InvalidOperationException("La cuota, tarifa, descuentos o pagos cambiaron. Cerrá y volvé a calcular.");
+            if (!actual.PermiteAplicar) throw new InvalidOperationException("El importe no cambió o es inferior a lo ya cobrado. Revisá los pagos antes de continuar.");
+            cuota.Importe = actual.ImporteNuevo;
+            cuota.Estado = actual.Pagado >= actual.ImporteNuevo ? EstadoCuota.Pagada
+                : actual.Pagado > 0 ? EstadoCuota.Parcial
+                : cuota.FechaVencimiento < BebesNadadores.Domain.Common.FechaArgentina.Hoy ? EstadoCuota.Vencida : EstadoCuota.Pendiente;
+            cuota.ModificadoUtc = DateTimeOffset.UtcNow;
+            cuota.ModificadoPorUsuarioId = usuarioId;
+            await db.SaveChangesAsync(ct);
+            await trx.CommitAsync(ct);
+        }, ct);
+
+    private static async Task<(Cuota Cuota, RecalculoCuotaDto Vista)> CalcularRecalculoAsync(
+        AppDbContext db, Guid bebeId, Guid cuotaId, CancellationToken ct)
+    {
+        var cuota = await db.Cuotas.Include(x => x.Inscripcion).SingleOrDefaultAsync(
+            x => x.Id == cuotaId && x.Inscripcion.BebeId == bebeId, ct)
+            ?? throw new InvalidOperationException("No se encontró la cuota del bebé.");
+        if (cuota.Estado == EstadoCuota.Anulada) throw new InvalidOperationException("No se puede recalcular una cuota anulada.");
+        var descuentoPuntual = await db.Set<BonificacionCuota>().Where(x => x.CuotaId == cuotaId && x.AnuladaUtc == null)
+            .SumAsync(x => (decimal?)x.Importe, ct) ?? 0m;
+        var original = cuota.Inscripcion;
+        var periodo = cuota.Periodo;
+        var finMes = periodo.AddMonths(1).AddDays(-1);
+        // Los cambios de descuento en el mismo mes pueden haber creado otra inscripción.
+        // Solo se toma una posterior del mismo plan que corresponda a este período.
+        var beneficio = await db.Inscripciones.AsNoTracking().Where(x => x.BebeId == bebeId
+            && x.PlanId == original.PlanId && x.FechaInicio >= original.FechaInicio
+            && x.FechaInicio <= finMes && (x.FechaFin == null || x.FechaFin >= periodo)
+            && (x.Estado == EstadoInscripcion.Activa || x.Estado == EstadoInscripcion.Finalizada))
+            .OrderByDescending(x => x.FechaInicio).ThenByDescending(x => x.CreadoUtc).ThenBy(x => x.Id)
+            .FirstOrDefaultAsync(ct) ?? original;
+        // Para el alta del primer mes se conserva la tarifa de la fecha de ingreso.
+        var fechaTarifa = original.FechaInicio > periodo && original.FechaInicio <= finMes ? original.FechaInicio : periodo;
+        var tarifa = await db.TarifasPlan.AsNoTracking().Where(x => x.PlanId == original.PlanId
+            && x.VigenciaDesde <= fechaTarifa && (x.VigenciaHasta == null || x.VigenciaHasta >= fechaTarifa))
+            .OrderByDescending(x => x.VigenciaDesde).ThenBy(x => x.Id).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("No hay una tarifa vigente del plan original para este período.");
+        var neto = ReglasCuota.CalcularImporteMensual(tarifa.PrecioMensual, beneficio.TipoDescuento, beneficio.ValorDescuento);
+        var conBeca = beneficio.AplicarBeca(neto, periodo);
+        // El alta guarda explícitamente si se eligió media cuota o cuota completa.
+        var media = cuota.Descripcion?.StartsWith("Media cuota", StringComparison.OrdinalIgnoreCase) == true;
+        var baseCuota = media ? Math.Round(conBeca / 2m, 2, MidpointRounding.AwayFromZero) : conBeca;
+        if (descuentoPuntual > baseCuota)
+            throw new InvalidOperationException("Los descuentos puntuales registrados superan el nuevo importe base. Revisalos antes de recalcular.");
+        var nuevo = baseCuota - descuentoPuntual;
+        if (await db.Set<ImputacionPago>().AnyAsync(x => x.CuotaId == cuotaId && x.Pago.AnuladoUtc != null, ct))
+            throw new InvalidOperationException("Hay imputaciones vinculadas a pagos anulados. Regularizalas antes de recalcular.");
+        var pagado = await db.Set<ImputacionPago>().Where(x => x.CuotaId == cuotaId)
+            .SumAsync(x => (decimal?)x.Importe, ct) ?? 0m;
+        return (cuota, new RecalculoCuotaDto(cuotaId, bebeId, periodo, beneficio.Id, beneficio.FechaInicio,
+            tarifa.PrecioMensual, beneficio.MotivoDescuento, tarifa.PrecioMensual - neto, neto - conBeca,
+            media, cuota.Importe, nuevo, pagado, cuota.Estado, cuota.FechaVencimiento, descuentoPuntual));
+    }
+
     // Una cuota mensual requiere una inscripción con turno vigente del ciclo correspondiente.
     // Solo los adelantos manuales de meses futuros admiten ciclos en borrador.
     private static IQueryable<Inscripcion> ConTurnoFacturable(
