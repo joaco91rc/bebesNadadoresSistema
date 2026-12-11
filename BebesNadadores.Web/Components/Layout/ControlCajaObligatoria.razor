@@ -1,0 +1,98 @@
+@using BebesNadadores.Domain.Enums
+
+@if (_estado == Paso.Libre)
+{
+    @ChildContent
+}
+else
+{
+    <div class="control-caja-fondo">
+        <section class="control-caja-dialogo" role="dialog" aria-modal="true" aria-labelledby="control-caja-titulo">
+            <header class="control-caja-header">
+                <div class="control-caja-icono">
+                    <MudIcon Icon="@Icons.Material.Filled.AccountBalanceWallet" Size="Size.Large" />
+                </div>
+                <div>
+                    <span class="control-caja-eyebrow">BEBÉS NADADORES · CONTROL DIARIO</span>
+                    <h1 id="control-caja-titulo">@Titulo</h1>
+                    <p>@(_hoy == default ? "Verificación de caja operativa" : $"Fecha operativa: {_hoy:dd/MM/yyyy}")</p>
+                </div>
+            </header>
+            <div class="control-caja-body" aria-live="polite">
+                @if (!string.IsNullOrWhiteSpace(_aviso))
+                {
+                    <div class="control-caja-aviso" role="status">@_aviso</div>
+                }
+                @if (!string.IsNullOrWhiteSpace(_error))
+                {
+                    <div class="control-caja-error" role="alert">@_error</div>
+                }
+                @if (_estado == Paso.Verificando)
+                {
+                    <p>Comprobando si hay una caja abierta para operar.</p>
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                }
+                else if (_estado == Paso.Error)
+                {
+                    <p>No se pudo verificar la caja. Por seguridad, las operaciones quedan bloqueadas hasta que se pueda comprobar su estado.</p>
+                }
+                else
+                {
+                    @if (_estado == Paso.CerrarAnterior && _anterior is not null)
+                    {
+                        <p>Quedó abierta la caja del <strong>@(_anterior.FechaOperativa.ToString("dd/MM/yyyy"))</strong>. Primero cerrala con el efectivo realmente contado y después abrí la caja de hoy.</p>
+                        <div class="control-caja-totales">
+                            <span>Saldo inicial <strong>@Moneda(_anterior.SaldoInicial)</strong></span>
+                            <span>Ingresos en efectivo <strong>@Moneda(_anterior.IngresosEfectivo)</strong></span>
+                            <span>Egresos en efectivo <strong>@Moneda(_anterior.EgresosEfectivo)</strong></span>
+                            <span class="control-caja-esperado">Efectivo esperado <strong>@Moneda(_anterior.SaldoEsperado)</strong></span>
+                        </div>
+                        <label for="control-caja-importe">Efectivo contado al cierre *</label>
+                        <input id="control-caja-importe" type="number" min="0" step="0.01" placeholder="Ingresá el efectivo real" @bind="_importe" @bind:event="oninput" disabled="@_procesando" />
+                        @if (_importe.HasValue)
+                        {
+                            <div class="control-caja-diferencia">Diferencia de arqueo: <strong>@Moneda(_importe.Value - _anterior.SaldoEsperado)</strong></div>
+                        }
+                        <label for="control-caja-nota">Observaciones del cierre</label>
+                        <textarea id="control-caja-nota" rows="2" maxlength="1000" @bind="_nota" @bind:event="oninput" disabled="@_procesando"></textarea>
+                    }
+                    else if (_estado == Paso.AbrirHoy)
+                    {
+                        <p>Todavía no hay una caja abierta para hoy. Registrá el efectivo inicial para habilitar el sistema.</p>
+                        <label for="control-caja-importe">Saldo inicial en efectivo *</label>
+                        <input id="control-caja-importe" type="number" min="0" step="0.01" placeholder="Ingresá el importe inicial (puede ser 0)" @bind="_importe" @bind:event="oninput" disabled="@_procesando" />
+                        <label for="control-caja-nota">Observaciones de apertura</label>
+                        <textarea id="control-caja-nota" rows="2" maxlength="1000" @bind="_nota" @bind:event="oninput" disabled="@_procesando"></textarea>
+                    }
+                    else if (_estado == Paso.ReabrirHoy)
+                    {
+                        <p>La caja de hoy ya fue cerrada. Si terminó la jornada, podés cerrar sesión. Si necesitás seguir operando, reabrí la misma caja indicando el motivo. No se creará una segunda caja.</p>
+                        <label for="control-caja-nota">Motivo de reapertura *</label>
+                        <textarea id="control-caja-nota" rows="3" maxlength="300" @bind="_nota" @bind:event="oninput" disabled="@_procesando"></textarea>
+                    }
+                    <div class="control-caja-restriccion">
+                        <MudIcon Icon="@Icons.Material.Filled.Lock" Size="Size.Small" />
+                        <span>El sistema se habilita automáticamente al verificar una caja abierta para hoy.</span>
+                    </div>
+                }
+            </div>
+            <footer class="control-caja-footer">
+                <form method="post" action="/Account/Logout">
+                    <AntiforgeryToken />
+                    <button type="submit" class="control-caja-secundario" disabled="@_procesando">Cerrar sesión</button>
+                </form>
+                <div class="control-caja-acciones">
+                    <button type="button" class="control-caja-secundario" @onclick="ReintentarAsync" disabled="@(_procesando || _consultando)">
+                        <MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" /> Verificar
+                    </button>
+                    @if (_estado is Paso.AbrirHoy or Paso.CerrarAnterior or Paso.ReabrirHoy)
+                    {
+                        <button type="button" class="control-caja-principal" @onclick="ConfirmarAsync" disabled="@(!PuedeConfirmar)">
+                            @(_procesando ? "Procesando…" : TextoAccion)
+                        </button>
+                    }
+                </div>
+            </footer>
+        </section>
+    </div>
+}
