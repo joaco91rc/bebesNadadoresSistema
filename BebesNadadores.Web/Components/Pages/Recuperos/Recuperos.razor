@@ -931,9 +931,9 @@
                         {
                             <span>Consultando únicamente la semana seleccionada.</span>
                         }
-                        @if (recuperoSeleccionado.Tipo == TipoRecuperacion.AusenciaConAviso && recuperoSeleccionado.FechaOrigen > Hoy)
+                        @if (recuperoSeleccionado.PermiteAdelantar && recuperoSeleccionado.FechaOrigen > Hoy)
                         {
-                            <span> Podés adelantar la clase avisada y elegir un horario disponible anterior al @recuperoSeleccionado.FechaOrigen.ToString("dd/MM/yyyy").</span>
+                            <span> Podés adelantar este recupero y elegir un horario disponible anterior al @recuperoSeleccionado.FechaOrigen.ToString("dd/MM/yyyy").</span>
                         }
                     </div>
                     @if (PuedeRestaurarOrigen(recuperoSeleccionado))

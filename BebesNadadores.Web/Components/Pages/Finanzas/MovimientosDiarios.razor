@@ -1,0 +1,210 @@
+@page "/movimientos-diarios"
+@attribute [Authorize(Policy = PoliticasSistema.GestionCaja)]
+@using System.Globalization
+@using Microsoft.EntityFrameworkCore
+@using BebesNadadores.Infrastructure.Persistence
+@using BebesNadadores.Domain.Enums
+@using BebesNadadores.Domain.Common
+@using BebesNadadores.Web.Components.Shared.Utils
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+<PageTitle>Movimientos diarios | Bebés Nadadores</PageTitle>
+
+<div class="daily-page">
+    <header class="daily-header">
+        <div>
+            <span class="eyebrow">FINANZAS · CONTROL DIARIO</span>
+            <h1>Movimientos diarios</h1>
+            <p>Todos los ingresos y egresos de caja y cuentas bancarias en una sola pantalla.</p>
+        </div>
+        <button class="action" disabled="@_cargando" @onclick="CargarAsync"><MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" /> Actualizar</button>
+    </header>
+    <section class="panel filters">
+        <div class="field date-field">
+            <label>Fecha operativa</label>
+            <div class="date-row">
+                <button class="action icon-action" title="Día anterior" disabled="@(_cargando || _fecha == DateOnly.MinValue)" @onclick="() => CambiarFechaAsync(_fecha.AddDays(-1))"><MudIcon Icon="@Icons.Material.Filled.ChevronLeft" /></button>
+                <BnDatePicker Value="@_fecha" ValueChanged="CambiarFechaAsync" MaxDate="@FechaArgentina.Hoy" Disabled="@_cargando" />
+                <button class="action icon-action" title="Día siguiente" disabled="@(_cargando || _fecha >= FechaArgentina.Hoy)" @onclick="() => CambiarFechaAsync(_fecha.AddDays(1))"><MudIcon Icon="@Icons.Material.Filled.ChevronRight" /></button>
+                <button class="action" disabled="@_cargando" @onclick="() => CambiarFechaAsync(FechaArgentina.Hoy)">Hoy</button>
+            </div>
+        </div>
+        <div class="field"><label>Origen / cuenta</label>
+            <select @bind="_canal" disabled="@_cargando">
+                <option value="todos">Todas las cuentas y caja</option>
+                <option value="caja">Caja · efectivo</option>
+                <option value="bancos">Todas las cuentas bancarias</option>
+                @foreach (var c in _cuentas) { <option value="@c.Clave">@c.Nombre (@c.Moneda)</option> }
+            </select>
+        </div>
+        <div class="field"><label>Tipo de movimiento</label>
+            <select @bind="_tipo" disabled="@_cargando"><option value="todos">Todos</option><option value="ingreso">Ingresos</option><option value="egreso">Egresos</option></select>
+        </div>
+        <div class="field"><label>Buscar</label><input placeholder="Alumno, proveedor, concepto..." @bind="_buscar" @bind:event="oninput" disabled="@_cargando" /></div>
+    </section>
+    @if (_cargando)
+    {
+        <div class="panel empty">Consultando movimientos del día…</div>
+    }
+    else if (_error is not null)
+    {
+        <div class="panel error" role="alert">@_error</div>
+    }
+    else
+    {
+        var filas = Filtrados;
+        <div class="section-head"><div><span class="eyebrow">RESUMEN DEL DÍA · TODAS LAS CUENTAS</span><h2>@_fecha.ToString("dddd dd 'de' MMMM 'de' yyyy", Cultura)</h2></div><span class="muted">@_movimientos.Count movimientos registrados</span></div>
+        @foreach (var moneda in Monedas)
+        {
+            var caja = _movimientos.Where(x => x.Clave == "caja" && x.Moneda == moneda).ToList();
+            var bancos = _movimientos.Where(x => x.Clave != "caja" && x.Moneda == moneda).ToList();
+            <div class="summary-grid">
+                @foreach (var tarjeta in new[] { ("Caja · efectivo", caja), ("Bancos · todas las cuentas", bancos), ("Total del día", caja.Concat(bancos).ToList()) })
+                {
+                    <section class="panel summary-card">
+                        <div class="summary-title"><strong>@tarjeta.Item1</strong><span class="muted">@moneda</span></div>
+                        <div><span class="muted">Ingresos</span><strong class="positive">@Dinero(Ingresos(tarjeta.Item2), moneda)</strong></div>
+                        <div><span class="muted">Egresos</span><strong class="negative">@Dinero(Egresos(tarjeta.Item2), moneda)</strong></div>
+                        <div class="net"><span>Neto del día</span><strong>@Dinero(Ingresos(tarjeta.Item2) - Egresos(tarjeta.Item2), moneda)</strong></div>
+                    </section>
+                }
+            </div>
+        }
+        <section class="panel account-panel">
+            <div class="panel-heading"><h2>Resumen por cuenta</h2><span class="muted">Seleccioná una fila para filtrar el detalle</span></div>
+            <div class="table-scroll"><table>
+                <thead><tr><th>Cuenta / origen</th><th>Movimientos</th><th class="amount">Ingresos</th><th class="amount">Egresos</th><th class="amount">Neto</th></tr></thead>
+                <tbody>
+                    @foreach (var cuenta in ResumenCuentas)
+                    {
+                        var mov = _movimientos.Where(x => x.Clave == cuenta.Clave).ToList();
+                        <tr class="@(_canal == cuenta.Clave ? "selected" : "")">
+                            <td><button class="account-link" @onclick="() => FiltrarCuenta(cuenta.Clave)">@cuenta.Nombre</button><small>@cuenta.Estado · @cuenta.Moneda</small></td>
+                            <td>@mov.Count</td><td class="amount positive">@Dinero(Ingresos(mov), cuenta.Moneda)</td><td class="amount negative">@Dinero(Egresos(mov), cuenta.Moneda)</td><td class="amount">@Dinero(Ingresos(mov) - Egresos(mov), cuenta.Moneda)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table></div>
+        </section>
+        <section class="panel detail-panel">
+            <div class="panel-heading"><div><h2>Detalle de movimientos</h2><span class="muted">@filas.Count de @_movimientos.Count movimientos · orden cronológico descendente</span></div><button class="action" @onclick="LimpiarFiltros">Limpiar filtros</button></div>
+            @if (filas.Count == 0)
+            {
+                <div class="empty"><MudIcon Icon="@Icons.Material.Filled.Receipt" Size="Size.Large" /><strong>No hay movimientos para mostrar</strong><span>Probá otra fecha o quitá los filtros.</span></div>
+            }
+            else
+            {
+                <div class="table-scroll detail-scroll"><table>
+                    <thead><tr><th>Hora (AR)</th><th>Origen / cuenta</th><th>Concepto / persona</th><th>Referencia</th><th>Estado</th><th class="amount">Ingreso</th><th class="amount">Egreso</th></tr></thead>
+                    <tbody>
+                        @foreach (var m in filas)
+                        {
+                            <tr>
+                                <td class="time">@HoraLocal(m.FechaUtc)</td>
+                                <td><strong>@m.Cuenta</strong><small>@m.Moneda</small></td>
+                                <td><strong>@m.Concepto</strong>@if (!string.IsNullOrWhiteSpace(m.Persona)) { <small>@m.Persona</small> } @if (!string.IsNullOrWhiteSpace(m.Detalle)) { <small>@m.Detalle</small> }</td>
+                                <td>@(m.Referencia ?? "—")</td>
+                                <td><span class="status @(m.EsAnulacion || m.Anulado ? "reversal" : "normal")">@(m.EsAnulacion ? "Contra-asiento" : m.Anulado ? "Anulado" : "Registrado")</span>@if (!string.IsNullOrWhiteSpace(m.MotivoAnulacion)) { <small>@m.MotivoAnulacion</small> }</td>
+                                <td class="amount positive">@(m.Ingreso ? Dinero(m.Importe, m.Moneda) : "—")</td><td class="amount negative">@(!m.Ingreso ? Dinero(m.Importe, m.Moneda) : "—")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table></div>
+            }
+            <p class="footnote">Caja usa su fecha operativa; bancos, la fecha local argentina del movimiento. Los totales incluyen los originales anulados y sus contra-asientos en las fechas en que se registraron, igual que los extractos del sistema. El neto no incluye saldos iniciales ni equivale al saldo de las cuentas.</p>
+        </section>
+    }
+</div>
+
+@code {
+    private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("es-AR");
+    private static readonly TimeZoneInfo ZonaArgentina = ObtenerZonaArgentina();
+    private static TimeZoneInfo ObtenerZonaArgentina()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Argentina/Buenos_Aires"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.CreateCustomTimeZone("Argentina-03", TimeSpan.FromHours(-3), "Argentina", "Argentina"); }
+        catch (InvalidTimeZoneException) { return TimeZoneInfo.CreateCustomTimeZone("Argentina-03", TimeSpan.FromHours(-3), "Argentina", "Argentina"); }
+    }
+    private static DateTimeOffset InicioUtc(DateOnly fecha)
+    {
+        var local = fecha.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(local, ZonaArgentina.GetUtcOffset(local)).ToUniversalTime();
+    }
+    private string HoraLocal(DateTimeOffset utc)
+    {
+        var local = TimeZoneInfo.ConvertTime(utc, ZonaArgentina);
+        return DateOnly.FromDateTime(local.DateTime) == _fecha ? local.ToString("HH:mm") : local.ToString("dd/MM HH:mm");
+    }
+    private DateOnly _fecha = FechaArgentina.Hoy;
+    private bool _cargando;
+    private string? _error;
+    private string _canal = "todos", _tipo = "todos", _buscar = "";
+    private List<CuentaFila> _cuentas = [];
+    private List<MovimientoFila> _movimientos = [];
+    private string _estadoCaja = "Sin caja registrada";
+    private sealed record CuentaFila(string Clave, string Nombre, string Moneda, string Estado);
+    private sealed record MovimientoFila(string Clave, string Cuenta, string Moneda, DateTimeOffset FechaUtc,
+        bool Ingreso, decimal Importe, string Concepto, string? Persona, string? Detalle, string? Referencia,
+        bool Anulado, bool EsAnulacion, string? MotivoAnulacion);
+
+    private IEnumerable<CuentaFila> ResumenCuentas => new[] { new CuentaFila("caja", "Caja · efectivo", "ARS", _estadoCaja) }.Concat(_cuentas);
+    private IEnumerable<string> Monedas => _movimientos.Select(x => x.Moneda).Append("ARS").Distinct().OrderBy(x => x == "ARS" ? 0 : 1).ThenBy(x => x);
+    private List<MovimientoFila> Filtrados => _movimientos.Where(x =>
+        (_canal == "todos" || (_canal == "bancos" && x.Clave != "caja") || x.Clave == _canal) &&
+        (_tipo == "todos" || (_tipo == "ingreso" && x.Ingreso) || (_tipo == "egreso" && !x.Ingreso)) &&
+        (string.IsNullOrWhiteSpace(_buscar) || $"{x.Cuenta} {x.Concepto} {x.Persona} {x.Detalle} {x.Referencia} {x.MotivoAnulacion}".Contains(_buscar.Trim(), StringComparison.OrdinalIgnoreCase)))
+        .ToList();
+    private static decimal Ingresos(IEnumerable<MovimientoFila> filas) => filas.Where(x => x.Ingreso).Sum(x => x.Importe);
+    private static decimal Egresos(IEnumerable<MovimientoFila> filas) => filas.Where(x => !x.Ingreso).Sum(x => x.Importe);
+    private static string Dinero(decimal importe, string moneda) => $"{moneda} {importe.ToString("N2", Cultura)}";
+    protected override Task OnInitializedAsync() => CargarAsync();
+    private void FiltrarCuenta(string clave) => _canal = _canal == clave ? "todos" : clave;
+    private void LimpiarFiltros() { _canal = "todos"; _tipo = "todos"; _buscar = ""; }
+    private async Task CambiarFechaAsync(DateOnly fecha)
+    {
+        if (_cargando || fecha > FechaArgentina.Hoy) return;
+        _fecha = fecha;
+        await CargarAsync();
+    }
+    private async Task CargarAsync()
+    {
+        if (_cargando) return;
+        _cargando = true;
+        _error = null;
+        try
+        {
+            var fecha = _fecha;
+            var inicio = InicioUtc(fecha);
+            var fin = InicioUtc(fecha.AddDays(1));
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
+            var cajas = await db.Cajas.AsNoTracking().Where(x => x.FechaOperativa == fecha).Select(x => x.Estado).ToListAsync();
+            var efectivo = await db.MovimientosCaja.AsNoTracking().Where(x => x.Caja.FechaOperativa == fecha)
+                .Select(x => new MovimientoFila("caja", "Caja · efectivo", "ARS", x.FechaUtc,
+                    x.Tipo == TipoMovimientoCaja.Ingreso, x.Importe, x.Concepto,
+                    x.Pago != null ? x.Pago.Bebe.Nombre + " " + x.Pago.Bebe.Apellido : x.PagoProveedor != null ? x.PagoProveedor.Proveedor.RazonSocial : null,
+                    x.Detalle, x.Referencia, x.AnuladoUtc.HasValue, x.AnulaMovimientoId.HasValue, x.MotivoAnulacion)).ToListAsync();
+            var banco = await db.MovimientosBancarios.AsNoTracking().Where(x => x.FechaUtc >= inicio && x.FechaUtc < fin)
+                .Select(x => new { x.CuentaBancariaId, x.CuentaBancaria.Nombre, Banco = x.CuentaBancaria.Banco.Nombre, x.CuentaBancaria.Moneda,
+                    x.FechaUtc, x.Tipo, x.Importe, x.Concepto,
+                    Persona = x.Pago != null ? x.Pago.Bebe.Nombre + " " + x.Pago.Bebe.Apellido : x.PagoProveedor != null ? x.PagoProveedor.Proveedor.RazonSocial : null,
+                    x.Observaciones, x.ReferenciaExterna, x.AnuladoUtc, x.AnulaMovimientoId, x.MotivoAnulacion }).ToListAsync();
+            var cuentas = await db.CuentasBancarias.AsNoTracking().Select(x => new { x.Id, x.Nombre, Banco = x.Banco.Nombre, x.Moneda, x.Activa }).ToListAsync();
+            await tx.CommitAsync();
+            var conMovimientos = banco.Select(x => x.CuentaBancariaId).ToHashSet();
+            _cuentas = cuentas.Where(x => x.Activa || conMovimientos.Contains(x.Id)).OrderBy(x => x.Banco).ThenBy(x => x.Nombre)
+                .Select(x => new CuentaFila(x.Id.ToString(), $"{x.Banco} · {x.Nombre}", x.Moneda, x.Activa ? "Activa" : "Inactiva")).ToList();
+            _estadoCaja = cajas.Count == 0 ? "Sin caja registrada" : cajas.Any(x => x == EstadoCaja.Abierta) ? "Abierta" : "Cerrada";
+            _movimientos = efectivo.Concat(banco.Select(x => new MovimientoFila(x.CuentaBancariaId.ToString(), $"{x.Banco} · {x.Nombre}", x.Moneda, x.FechaUtc,
+                x.Tipo == TipoMovimientoBancario.Ingreso, x.Importe, x.Concepto, x.Persona, x.Observaciones, x.ReferenciaExterna,
+                x.AnuladoUtc.HasValue, x.AnulaMovimientoId.HasValue, x.MotivoAnulacion))).OrderByDescending(x => x.FechaUtc).ToList();
+            if (_canal != "todos" && _canal != "caja" && _canal != "bancos" && !_cuentas.Any(x => x.Clave == _canal)) _canal = "todos";
+        }
+        catch (Exception ex)
+        {
+            _movimientos = []; _cuentas = [];
+            _error = Errores.Mensaje(ex);
+        }
+        finally { _cargando = false; }
+    }
+}

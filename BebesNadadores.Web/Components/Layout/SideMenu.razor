@@ -157,9 +157,9 @@
                             <span class="menu-icon"><MudIcon Icon="@Icons.Material.Filled.AccountBalance" /></span>
                             @if (!Collapsed) { <span class="menu-text">Bancos</span> }
                         </NavLink>
-                        <NavLink href="/bancos/distribucion" class="menu-link" ActiveClass="active" title="Distribución de cuentas">
-                            <span class="menu-icon"><MudIcon Icon="@Icons.Material.Filled.AccountTree" /></span>
-                            @if (!Collapsed) { <span class="menu-text">Distribución cuentas</span> }
+                        <NavLink href="/movimientos-diarios" class="menu-link" ActiveClass="active" title="Movimientos diarios">
+                            <span class="menu-icon"><MudIcon Icon="@Icons.Material.Filled.Receipt" /></span>
+                            @if (!Collapsed) { <span class="menu-text">Movimientos diarios</span> }
                         </NavLink>
                         <NavLink href="/proveedores" class="menu-link" ActiveClass="active" title="Proveedores">
                             <span class="menu-icon"><MudIcon Icon="@Icons.Material.Filled.LocalShipping" /></span>
@@ -282,7 +282,7 @@
         if (ruta.StartsWith("inscripciones/primeras-clases") || ruta.StartsWith("reservas-vacantes") ||
             ruta.StartsWith("alertas-vacantes") || ruta.StartsWith("espera-vacantes"))
             return "inscripciones";
-        if (ruta.StartsWith("pagos") || ruta.StartsWith("caja") || ruta.StartsWith("bancos") || ruta.StartsWith("proveedores") || ruta.StartsWith("facturas") || ruta.StartsWith("datos-facturacion") || ruta.EndsWith("/datos-fiscales"))
+        if (ruta.StartsWith("pagos") || ruta.StartsWith("caja") || ruta.StartsWith("bancos") || ruta.StartsWith("movimientos-diarios") || ruta.StartsWith("proveedores") || ruta.StartsWith("facturas") || ruta.StartsWith("datos-facturacion") || ruta.EndsWith("/datos-fiscales"))
             return "finanzas";
         if (ruta.StartsWith("profesores") || ruta.StartsWith("aptos-medicos"))
             return "equipo";

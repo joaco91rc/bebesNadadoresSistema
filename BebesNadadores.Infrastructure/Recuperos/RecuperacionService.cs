@@ -15,15 +15,28 @@ public sealed class RecuperosService(
     ITurneraService turneraService)
     : IRecuperosService
     {
-    // La fecha de generación sigue siendo la de la clase original (también
-    // determina el vencimiento). Sólo una ausencia regular con aviso registrada
-    // habilita una fecha de uso anterior, sin alterar ese dato histórico.
-    private static bool PuedeAdelantarse(Recuperacion recuperacion) =>
+    // La fecha de generación sigue siendo la de la clase original.
+    // Restaurar una ausencia es distinto de adelantar un crédito por cierre o feriado.
+    private static bool EsAusenciaRegularAvisada(Recuperacion recuperacion) =>
         recuperacion.Tipo == TipoRecuperacion.AusenciaConAviso
         && recuperacion.SesionOrigenId.HasValue
         && recuperacion.AsistenciaOrigen is { Estado: EstadoAsistencia.AusenteConAviso, EsRecupero: false } ausencia
         && ausencia.SesionClaseId == recuperacion.SesionOrigenId.Value
         && ausencia.BebeId == recuperacion.BebeId;
+
+    private static bool EsDiaNoLaborableProgramadoRecuperable(Recuperacion recuperacion) =>
+        recuperacion.Tipo == TipoRecuperacion.ClaseNoDictada
+        && recuperacion.SesionOrigen is { Estado: EstadoSesionClase.Cancelada } origen
+        && origen.DiaNoLaborable is
+        {
+            Tipo: TipoDiaNoLaborable.CierreNatatorio or TipoDiaNoLaborable.Feriado,
+            Activo: true,
+            GeneraRecupero: true
+        } cierre
+        && cierre.Fecha == origen.Fecha;
+
+    private static bool PuedeAdelantarse(Recuperacion recuperacion) =>
+        EsAusenciaRegularAvisada(recuperacion) || EsDiaNoLaborableProgramadoRecuperable(recuperacion);
 
     private static bool PermiteFechaUso(Recuperacion recuperacion, DateOnly fecha) =>
         fecha >= recuperacion.FechaGeneracion || PuedeAdelantarse(recuperacion);
@@ -120,6 +133,8 @@ public sealed class RecuperosService(
                 x.SesionOrigen)
                 .ThenInclude(x =>
                     x.Turno)
+            .Include(x => x.SesionOrigen)
+                .ThenInclude(x => x!.DiaNoLaborable)
 
             .Include(x =>
                 x.SesionUso)
@@ -179,8 +194,9 @@ public sealed class RecuperosService(
                     x.SesionUso?.Fecha,
 
                     x.SesionUso?.HoraInicio,
-                    PuedeAdelantarse(x) && x.SesionOrigen is { Estado: EstadoSesionClase.Programada },
-                    x.FechaVencimiento.HasValue ? VigenciaRecuperos.DiasRestantes(hoy, x.FechaVencimiento.Value, ciclosVigencia) : null))
+                    EsAusenciaRegularAvisada(x) && x.SesionOrigen is { Estado: EstadoSesionClase.Programada },
+                    x.FechaVencimiento.HasValue ? VigenciaRecuperos.DiasRestantes(hoy, x.FechaVencimiento.Value, ciclosVigencia) : null,
+                    PuedeAdelantarse(x)))
             .ToList();
 
 
@@ -452,6 +468,7 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
 
             .Include(x =>
                 x.SesionOrigen)
+                .ThenInclude(x => x!.DiaNoLaborable)
             .Include(x => x.AsistenciaOrigen)
 
             .FirstOrDefaultAsync(
@@ -515,8 +532,8 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
             : desde;
 
 
-    // Para ausencias avisadas, el recupero puede utilizarse desde hoy,
-    // aunque la clase original sea posterior. Otros tipos conservan su piso.
+    // Ausencias avisadas y cierres programados recuperables pueden usarse
+    // desde hoy aunque la clase original sea posterior. Otros tipos no.
     if (!PuedeAdelantarse(recuperacion) && fechaDesde <
         recuperacion.FechaGeneracion)
     {
@@ -918,6 +935,7 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
                 x.Recuperacion)
                     .ThenInclude(x =>
                         x!.SesionOrigen)
+                    .ThenInclude(x => x!.DiaNoLaborable)
             .Include(x => x.Recuperacion)
                 .ThenInclude(x => x!.AsistenciaOrigen)
 
@@ -1180,6 +1198,7 @@ private static string ObtenerPreferenciaListaEsperaTexto(
                 .Include(x =>
                     x.Bebe)
                 .Include(x => x.SesionOrigen)
+                    .ThenInclude(x => x!.DiaNoLaborable)
                 .Include(x => x.AsistenciaOrigen)
 
                 .FirstOrDefaultAsync(
@@ -1398,7 +1417,7 @@ foreach (var solicitud in solicitudesEspera)
             .Include(x => x.AsistenciaOrigen).Include(x => x.SesionOrigen).Include(x => x.SesionUso)
             .FirstOrDefaultAsync(x => x.Id == recuperacionId, ct)
             ?? throw new InvalidOperationException("El recupero no existe.");
-        if (recupero.Bebe.Estado != EstadoBebe.Activo || !PuedeAdelantarse(recupero)
+        if (recupero.Bebe.Estado != EstadoBebe.Activo || !EsAusenciaRegularAvisada(recupero)
             || recupero.Estado is not (EstadoRecuperacion.Disponible or EstadoRecuperacion.Reservada)
             || recupero.UtilizadaUtc.HasValue)
             throw new InvalidOperationException("No se puede restaurar esta clase: el recupero no está disponible o ya fue utilizado.");

@@ -57,22 +57,22 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
 
         await VigenciaRecuperos.ActualizarAsync(db, ct);
 
-        // Recuperar también cierres futuros ya configurados y con sesiones
-        // canceladas. Al arrancar se regularizan los cierres preexistentes.
-        var ultimoCierre = await db.SesionesClase
+        // Recuperar también cierres y feriados futuros ya configurados y con sesiones
+        // canceladas. Al arrancar se regularizan los días no laborables preexistentes.
+        var ultimoDiaNoLaborable = await db.SesionesClase
             .AsNoTracking()
             .Where(x => x.Fecha > hoy
                 && x.Estado == EstadoSesionClase.Cancelada
                 && x.DiaNoLaborable != null
                 && x.DiaNoLaborable.Activo
                 && x.DiaNoLaborable.GeneraRecupero
-                && x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.CierreNatatorio)
+                && (x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.CierreNatatorio || x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.Feriado))
             .MaxAsync(x => (DateOnly?)x.Fecha, ct);
 
         return await GenerarAsync(
             db,
             hoy.AddDays(-DiasHaciaAtras),
-            ultimoCierre ?? hoy,
+            ultimoDiaNoLaborable ?? hoy,
             ct);
     }
 
@@ -90,8 +90,8 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
         var hoy =
             RegistradorCobros.ObtenerFechaArgentina();
 
-        // Los cierres programados generan el crédito al confirmarse.
-        // Feriados y cancelaciones manuales mantienen su regla anterior.
+        // Los cierres y feriados programados generan el crédito al confirmarse.
+        // Las cancelaciones manuales mantienen su regla anterior.
         if (hasta < desde)
             return 0;
 
@@ -112,7 +112,7 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
                         || (x.DiaNoLaborable != null
                             && x.DiaNoLaborable.Activo
                             && x.DiaNoLaborable.GeneraRecupero
-                            && x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.CierreNatatorio)))
+                            && (x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.CierreNatatorio || x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.Feriado))))
                 .ToListAsync(ct))
             .Where(GeneraRecupero)
             .ToList();
