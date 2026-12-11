@@ -55,10 +55,24 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
         var hoy =
             RegistradorCobros.ObtenerFechaArgentina();
 
+        await VigenciaRecuperos.ActualizarAsync(db, ct);
+
+        // Recuperar también cierres futuros ya configurados y con sesiones
+        // canceladas. Al arrancar se regularizan los cierres preexistentes.
+        var ultimoCierre = await db.SesionesClase
+            .AsNoTracking()
+            .Where(x => x.Fecha > hoy
+                && x.Estado == EstadoSesionClase.Cancelada
+                && x.DiaNoLaborable != null
+                && x.DiaNoLaborable.Activo
+                && x.DiaNoLaborable.GeneraRecupero
+                && x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.CierreNatatorio)
+            .MaxAsync(x => (DateOnly?)x.Fecha, ct);
+
         return await GenerarAsync(
             db,
             hoy.AddDays(-DiasHaciaAtras),
-            hoy,
+            ultimoCierre ?? hoy,
             ct);
     }
 
@@ -76,11 +90,9 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
         var hoy =
             RegistradorCobros.ObtenerFechaArgentina();
 
-        // No se generan recuperos de clases que todavía no pasaron.
-        var hastaReal =
-            hasta > hoy ? hoy : hasta;
-
-        if (hastaReal < desde)
+        // Los cierres programados generan el crédito al confirmarse.
+        // Feriados y cancelaciones manuales mantienen su regla anterior.
+        if (hasta < desde)
             return 0;
 
 
@@ -94,8 +106,13 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
                 .Include(x => x.DiaNoLaborable)
                 .Where(x =>
                     x.Fecha >= desde
-                    && x.Fecha <= hastaReal
-                    && x.Estado == EstadoSesionClase.Cancelada)
+                    && x.Fecha <= hasta
+                    && x.Estado == EstadoSesionClase.Cancelada
+                    && (x.Fecha <= hoy
+                        || (x.DiaNoLaborable != null
+                            && x.DiaNoLaborable.Activo
+                            && x.DiaNoLaborable.GeneraRecupero
+                            && x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.CierreNatatorio)))
                 .ToListAsync(ct))
             .Where(GeneraRecupero)
             .ToList();
@@ -106,6 +123,7 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
         var configuracion =
             await configuracionService.ObtenerAsync(ct);
 
+        var ciclos = await VigenciaRecuperos.ObtenerCiclosAsync(db, ct);
         var sesionIds =
             sesiones.Select(x => x.Id).ToList();
 
@@ -114,17 +132,16 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
 
 
         // -----------------------------------------------------
-        // Recuperos que ya existen (cualquier tipo, no anulados):
-        // si el bebé avisó que faltaba y ya tiene su recupero,
-        // no se le da otro por la misma clase.
+        // Cualquier recupero existente ocupa la clave única bebé/sesión,
+        // incluso si fue anulado. No se reabre un crédito anulado sin
+        // confirmación ni se crea un duplicado.
         // -----------------------------------------------------
 
         var existentes =
             (await db.Recuperaciones
                 .AsNoTracking()
                 .Where(x =>
-                    (x.SesionOrigenId.HasValue && sesionIds.Contains(x.SesionOrigenId.Value))
-                    && x.Estado != EstadoRecuperacion.Anulada)
+                    x.SesionOrigenId.HasValue && sesionIds.Contains(x.SesionOrigenId.Value))
                 .Select(x => new { x.BebeId, x.SesionOrigenId })
                 .ToListAsync(ct))
             .Select(x => (x.BebeId, x.SesionOrigenId))
@@ -166,10 +183,8 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
             var sinVencimiento =
                 sesion.DiaNoLaborable?.RecuperoSinVencimiento ?? false;
 
-            DateOnly? vencimiento =
-                sinVencimiento
-                    ? null
-                    : sesion.Fecha.AddDays(configuracion.DiasVigenciaRecupero);
+            DateOnly? fechaBase = sinVencimiento ? null : sesion.Fecha.AddDays(configuracion.DiasVigenciaRecupero);
+            DateOnly? vencimiento = fechaBase.HasValue ? VigenciaRecuperos.Calcular(sesion.Fecha, fechaBase.Value, ciclos) : null;
 
             if (vencimiento.HasValue && vencimiento.Value < hoy)
                 continue;
@@ -208,6 +223,7 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
                         Tipo = TipoRecuperacion.ClaseNoDictada,
                         FechaGeneracion = sesion.Fecha,
                         FechaVencimiento = vencimiento,
+                        FechaVencimientoBase = fechaBase,
                         Estado = EstadoRecuperacion.Disponible
                     });
 

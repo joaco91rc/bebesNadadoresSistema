@@ -1855,6 +1855,9 @@ namespace BebesNadadores.Infrastructure.Persistence.Migrations
                     b.Property<DateOnly?>("FechaVencimiento")
                         .HasColumnType("date");
 
+                    b.Property<DateOnly?>("FechaVencimientoBase")
+                        .HasColumnType("date");
+
                     b.Property<DateOnly?>("FechaVerificacionHistorica")
                         .HasColumnType("date");
 

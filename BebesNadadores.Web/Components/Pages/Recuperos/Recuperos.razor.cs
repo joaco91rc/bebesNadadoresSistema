@@ -833,7 +833,9 @@ public partial class Recuperos : ComponentBase
             return "Vence mañana";
         }
 
-        return $"Vence en {dias} días";
+        var vigencia = recupero.DiasVigenciaRestantes ?? dias;
+        return vigencia == dias ? $"Vence en {dias} días"
+            : $"Vence {recupero.FechaVencimiento:dd/MM/yyyy} · {vigencia} días de ciclo";
     }
 
     protected string ObtenerTextoVencimiento(CandidatoRecuperoDto candidato)
@@ -849,6 +851,9 @@ public partial class Recuperos : ComponentBase
         }
 
         var dias = candidato.DiasRestantes.Value;
+        var diasCalendario = candidato.FechaVencimiento.Value.DayNumber - Hoy.DayNumber;
+        if (diasCalendario > 1 && diasCalendario != dias)
+            return $"Vence {candidato.FechaVencimiento:dd/MM/yyyy} · {dias} días de ciclo";
 
         if (dias <= 0)
         {

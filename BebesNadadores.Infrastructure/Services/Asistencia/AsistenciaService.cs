@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using BebesNadadores.Application.Configuracion;
 using BebesNadadores.Domain.Common;
 using BebesNadadores.Infrastructure.Services.Turnera;
+using BebesNadadores.Infrastructure.Services.Recuperos;
 
 namespace BebesNadadores.Infrastructure.Services.Asistencias;
 
@@ -287,9 +288,6 @@ foreach (var reserva in
                 && a.Estado == EstadoAsistencia.Presente)
             .Select(a => a.InscripcionId).Distinct().ToListAsync(ct)).ToHashSet();
 
-        var ingresosPrevios = (await PrimeraClasePendiente.InscripcionesConIngresoPrevio(db)
-            .Where(id => idsInscripcionesEsperadas.Contains(id)).ToListAsync(ct)).ToHashSet();
-
         var alumnos =
             new List<AsistenciaAlumnoDto>();
 
@@ -331,8 +329,7 @@ foreach (var reserva in
                     recuperoVigente
                         ? recuperacion!.FechaVencimiento
                         : null,
-                    !esperado.EsRecupero && !ingresosPrevios.Contains(esperado.InscripcionId)
-                    && !inscripcionesConOtraClaseRealizada.Contains(esperado.InscripcionId) &&
+                    !esperado.EsRecupero && !inscripcionesConOtraClaseRealizada.Contains(esperado.InscripcionId) &&
                         (esperado.EsPrimeraClase || primeraClaseReservadaIds.Contains(esperado.BebeId))));
         }
 
@@ -430,8 +427,7 @@ foreach (var reserva in
         if (!await db.Inscripciones.AnyAsync(i => i.Id == id.Value && i.BebeId == bebeId
             && i.Estado == EstadoInscripcion.Activa && (i.FechaFin == null || i.FechaFin >= hoy), ct))
             throw new InvalidOperationException("La inscripción original ya no está activa.");
-        if (await PrimeraClasePendiente.InscripcionesConIngresoPrevio(db).AnyAsync(x => x == id.Value, ct)
-            || await db.Asistencias.AnyAsync(x => x.InscripcionId == id.Value
+        if (await db.Asistencias.AnyAsync(x => x.InscripcionId == id.Value
             && x.SesionClaseId != origen.Id && x.Estado == EstadoAsistencia.Presente, ct))
             throw new InvalidOperationException("El alumno ya registra una clase realizada en esta inscripción.");
         return id.Value;
@@ -696,7 +692,6 @@ foreach (var reserva in
             && (esperado.EsPrimeraClase || await db.ReservasSesionesClase.AnyAsync(x =>
                 x.SesionClaseId == sesion.Id && x.BebeId == bebeId && x.InscripcionId == esperado.InscripcionId
                 && x.Tipo == TipoReservaSesion.InscripcionInicial && x.Estado == EstadoReservaSesion.Activa, ct))
-            && !await PrimeraClasePendiente.InscripcionesConIngresoPrevio(db).AnyAsync(id => id == esperado.InscripcionId, ct)
             && await db.Inscripciones.AnyAsync(i => i.Id == esperado.InscripcionId && i.Estado == EstadoInscripcion.Activa, ct)
             && !await db.Asistencias.AnyAsync(a => a.InscripcionId == esperado.InscripcionId
                 && a.SesionClaseId != sesion.Id && a.Estado == EstadoAsistencia.Presente, ct);
@@ -877,9 +872,9 @@ foreach (var reserva in
 
 var configuracion =
     await configuracionService.ObtenerAsync(ct);
-       var vencimiento =
-    sesion.Fecha.AddDays(
-        configuracion.DiasVigenciaRecupero);
+       var fechaBase = sesion.Fecha.AddDays(configuracion.DiasVigenciaRecupero);
+        var ciclos = await VigenciaRecuperos.ObtenerCiclosAsync(db, ct);
+        var vencimiento = VigenciaRecuperos.Calcular(sesion.Fecha, fechaBase, ciclos);
 
 
         if (recuperacion is null)
@@ -911,6 +906,7 @@ var configuracion =
 
                     FechaVencimiento =
                         vencimiento,
+                    FechaVencimientoBase = fechaBase,
 
                     Estado =
                         EstadoRecuperacion.Disponible
@@ -953,6 +949,7 @@ var configuracion =
 
         recuperacion.FechaVencimiento =
             vencimiento;
+        recuperacion.FechaVencimientoBase = fechaBase;
 
         recuperacion.SesionUsoId =
             null;

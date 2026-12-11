@@ -51,6 +51,9 @@ public class Recuperacion : EntidadAuditable
      */
     public DateOnly? FechaVencimiento { get; set; }
 
+    // Plazo original sin receso; null para creditos sin vencimiento o historicos no ajustados.
+    public DateOnly? FechaVencimientoBase { get; set; }
+
 
     public EstadoRecuperacion Estado { get; set; }
         = EstadoRecuperacion.Disponible;

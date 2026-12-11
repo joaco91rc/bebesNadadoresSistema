@@ -28,6 +28,30 @@ public sealed class RecuperosService(
     private static bool PermiteFechaUso(Recuperacion recuperacion, DateOnly fecha) =>
         fecha >= recuperacion.FechaGeneracion || PuedeAdelantarse(recuperacion);
 
+    private sealed record NivelVigente(Guid BebeId, string Nivel, DateOnly Desde, DateOnly? Hasta,
+        DateOnly TurnoDesde, DateOnly? TurnoHasta);
+
+    private static async Task<List<NivelVigente>> NivelesVigentesAsync(AppDbContext db, Guid[] bebes, CancellationToken ct) =>
+        await db.InscripcionesTurnos.AsNoTracking()
+            .Where(x => bebes.Contains(x.Inscripcion.BebeId) && x.Inscripcion.Estado == EstadoInscripcion.Activa
+                && x.Turno.Estado == EstadoTurno.Activo)
+            .Select(x => new NivelVigente(x.Inscripcion.BebeId, x.Turno.Nivel.Nombre, x.Inscripcion.FechaInicio,
+                x.Inscripcion.FechaFin, x.Turno.VigenteDesde, x.Turno.VigenteHasta)).ToListAsync(ct);
+
+    private static bool NivelCompatible(Recuperacion r, DateOnly fecha, string? origen, string destino,
+        IReadOnlyList<NivelVigente> niveles)
+    {
+        if (fecha.Year > r.FechaGeneracion.Year)
+        {
+            var vigentes = niveles.Where(x => x.BebeId == r.BebeId && x.Desde <= fecha
+                && (!x.Hasta.HasValue || x.Hasta.Value >= fecha) && x.TurnoDesde <= fecha
+                && (!x.TurnoHasta.HasValue || x.TurnoHasta.Value >= fecha)).ToList();
+            if (vigentes.Count > 0)
+                return vigentes.Any(x => CompatibilidadNivelesRecupero.Permite(x.Nivel, destino));
+        }
+        return CompatibilidadNivelesRecupero.Permite(origen, destino);
+    }
+
     private static TimeOnly HoraArgentina() =>
         TimeOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-3)).DateTime);
 
@@ -118,6 +142,7 @@ public sealed class RecuperosService(
             .ToListAsync(ct);
 
 
+    var ciclosVigencia = await VigenciaRecuperos.ObtenerCiclosAsync(db, ct);
     var recuperosDto =
         recuperaciones
             .Select(x =>
@@ -154,7 +179,8 @@ public sealed class RecuperosService(
                     x.SesionUso?.Fecha,
 
                     x.SesionUso?.HoraInicio,
-                    PuedeAdelantarse(x) && x.SesionOrigen is { Estado: EstadoSesionClase.Programada }))
+                    PuedeAdelantarse(x) && x.SesionOrigen is { Estado: EstadoSesionClase.Programada },
+                    x.FechaVencimiento.HasValue ? VigenciaRecuperos.DiasRestantes(hoy, x.FechaVencimiento.Value, ciclosVigencia) : null))
             .ToList();
 
 
@@ -527,6 +553,8 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
         .Select(n => new { n.Id, n.Nombre }).ToListAsync(ct);
     var origen = todosNiveles.FirstOrDefault(n => n.Id == nivelOrigenId.Value);
     if (origen is null) return [];
+    var nivelesVigentes = fechaHasta.Year > recuperacion.FechaGeneracion.Year
+        ? await NivelesVigentesAsync(db, [recuperacion.BebeId], ct) : new List<NivelVigente>();
     var destinosCompatibles = todosNiveles
         .Where(n => CompatibilidadNivelesRecupero.Permite(origen.Nombre, n.Nombre))
         .Select(n => n.Id).ToArray();
@@ -566,7 +594,7 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
 
                 &&
 
-                destinosCompatibles.Contains(x.NivelId)
+                (destinosCompatibles.Contains(x.NivelId) || x.Fecha.Year > recuperacion.FechaGeneracion.Year)
 
                 && (x.Fecha > hoy || x.HoraInicio > horaActual)
 
@@ -643,6 +671,7 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
     foreach (var sesion in sesiones)
     {
         if (ocupadasPorElAlumno.Contains(sesion.Id)) continue;
+        if (!NivelCompatible(recuperacion, sesion.Fecha, origen.Nombre, sesion.Nivel.Nombre, nivelesVigentes)) continue;
         /*
          * No puede recuperar en un turno al que
          * ya pertenece regularmente.
@@ -904,7 +933,7 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
                 )
 
                 &&
-                origenesCompatibles.Contains(x.NivelId)
+                (origenesCompatibles.Contains(x.NivelId) || (x.Recuperacion != null && x.Recuperacion.FechaGeneracion.Year < sesion.Fecha.Year))
 
                 &&
                 x.RecuperacionId.HasValue
@@ -951,9 +980,14 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
     bebesYaReservados.UnionWith(await db.Asistencias.AsNoTracking()
         .Where(a => a.SesionClaseId == sesion.Id && a.Estado != EstadoAsistencia.Pendiente)
         .Select(a => a.BebeId).ToListAsync(ct));
+    var nivelesVigentes = await NivelesVigentesAsync(db, solicitudes.Select(x => x.BebeId).Distinct().ToArray(), ct);
+    var ciclosVigencia = await VigenciaRecuperos.ObtenerCiclosAsync(db, ct);
     var candidatos =
         solicitudes.Where(x => x.Bebe.Estado == EstadoBebe.Activo && !bebesYaReservados.Contains(x.BebeId))
             .Where(x => PermiteFechaUso(x.Recuperacion!, sesion.Fecha))
+            .Where(x => NivelCompatible(x.Recuperacion!, sesion.Fecha,
+                niveles.FirstOrDefault(n => n.Id == (x.Recuperacion!.NivelOrigenId ?? x.Recuperacion.SesionOrigen?.NivelId ?? x.NivelId))?.Nombre,
+                sesion.Nivel.Nombre, nivelesVigentes))
 
             /*
              * Si ya es alumno habitual de este mismo turno,
@@ -990,12 +1024,7 @@ public async Task<IReadOnlyList<VacanteRecuperoDto>>
                         .FechaVencimiento
                         .HasValue
 
-                        ? recuperacion
-                              .FechaVencimiento
-                              .Value
-                              .DayNumber
-                          -
-                          hoy.DayNumber
+                        ? VigenciaRecuperos.DiasRestantes(hoy, recuperacion.FechaVencimiento.Value, ciclosVigencia)
 
                         : (int?)null;
 
@@ -1143,6 +1172,8 @@ private static string ObtenerPreferenciaListaEsperaTexto(
             BebesNadadores.Domain.Common.FechaArgentina.Hoy;
 
 
+        await VigenciaRecuperos.ActualizarAsync(db, ct);
+
         var recuperacion =
             await db.Recuperaciones
 
@@ -1250,7 +1281,9 @@ private static string ObtenerPreferenciaListaEsperaTexto(
                 .Where(x => x.Id == nivelOrigen.Value)
                 .Select(x => x.Nombre).FirstOrDefaultAsync(ct)
             : null;
-        if (!CompatibilidadNivelesRecupero.Permite(nombreOrigen, sesion.Nivel.Nombre))
+        var nivelesVigentes = sesion.Fecha.Year > recuperacion.FechaGeneracion.Year
+            ? await NivelesVigentesAsync(db, [recuperacion.BebeId], ct) : new List<NivelVigente>();
+        if (!NivelCompatible(recuperacion, sesion.Fecha, nombreOrigen, sesion.Nivel.Nombre, nivelesVigentes))
         {
             throw new InvalidOperationException(
                 "El nivel de la clase no es compatible con el recupero del alumno.");
@@ -1446,6 +1479,8 @@ foreach (var solicitud in solicitudesEspera)
             await factory.CreateDbContextAsync(ct);
 
 
+        await VigenciaRecuperos.ActualizarAsync(db, ct);
+
         var recuperacion =
             await db.Recuperaciones
                 .FirstOrDefaultAsync(
@@ -1529,6 +1564,8 @@ foreach (var solicitud in solicitudes)
         DateOnly hoy,
         CancellationToken ct)
     {
+        await VigenciaRecuperos.ActualizarAsync(db, ct);
+
         var vencidos =
             await db.Recuperaciones
 

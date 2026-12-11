@@ -120,7 +120,7 @@ public sealed class ComunicacionesService(
         {
             var lunes = hoy.AddDays(-((int)hoy.DayOfWeek + 6) % 7);
             // Un recordatorio semanal por alumno; se consulta el saldo real al reclamarlo.
-            var filas = await db.Recuperaciones.AsNoTracking().Where(r => r.Estado == EstadoRecuperacion.Disponible && (r.FechaVencimiento == null || r.FechaVencimiento >= hoy) && r.Bebe.Estado == EstadoBebe.Activo && r.Inscripcion.Estado == EstadoInscripcion.Activa)
+            var filas = await db.Recuperaciones.AsNoTracking().Where(r => r.Estado == EstadoRecuperacion.Disponible && (r.FechaVencimiento == null || r.FechaVencimiento >= hoy) && r.Bebe.Estado == EstadoBebe.Activo && r.Bebe.Inscripciones.Any(i => i.Estado == EstadoInscripcion.Activa && i.FechaInicio <= hoy && (i.FechaFin == null || i.FechaFin >= hoy)))
                 .Select(r => new { r.BebeId, r.FechaVencimiento }).ToListAsync(ct);
             foreach (var g in filas.GroupBy(r => r.BebeId))
             {

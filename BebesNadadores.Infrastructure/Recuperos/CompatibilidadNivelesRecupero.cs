@@ -16,7 +16,7 @@ internal static class CompatibilidadNivelesRecupero
         return EsGrupoMayor(origen) && EsGrupoMayor(destino);
     }
 
-    private static bool EsGrupoMayor(string s) => EsGrupoMixto(s) || EsTresCuatro(s) || EsCincoSeis(s);
+    private static bool EsGrupoMayor(string s) => EsGrupoMixto(s) || EsTresCuatro(s) || EsCincoSeis(s) || s == "avanzados";
 
     private static bool EsGrupoMixto(string s) =>
         s.Contains("3 a 6") || s.Contains("3 y 6") || s.Contains("3-6");

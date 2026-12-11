@@ -4,6 +4,7 @@ using BebesNadadores.Domain.Entities;
 using BebesNadadores.Domain.Enums;
 using BebesNadadores.Infrastructure.Persistence;
 using BebesNadadores.Infrastructure.Identity;
+using BebesNadadores.Infrastructure.Services.Recuperos;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
 
@@ -61,6 +62,8 @@ public sealed class RegularizacionHistoricaService(
         if (await db.Recuperaciones.AnyAsync(r => r.BebeId == alumno.BebeId && r.Tipo == TipoRecuperacion.SaldoHistoricoVerificado, ct))
             throw new InvalidOperationException("Este alumno ya tiene una regularización histórica. No se permite acreditar dos veces.");
 
+        var ciclos = await VigenciaRecuperos.ObtenerCiclosAsync(db, ct);
+        var fechaAjustada = VigenciaRecuperos.Calcular(hoy, vencimiento, ciclos);
         for (var numero = 1; numero <= cantidad; numero++)
         {
             db.Recuperaciones.Add(new Recuperacion
@@ -70,7 +73,7 @@ public sealed class RegularizacionHistoricaService(
                 NumeroCreditoHistorico = numero, FechaVerificacionHistorica = hoy,
                 ObservacionesRegularizacion = observaciones.Trim()[..Math.Min(500, observaciones.Trim().Length)],
                 Tipo = TipoRecuperacion.SaldoHistoricoVerificado, Estado = EstadoRecuperacion.Disponible,
-                FechaGeneracion = hoy, FechaVencimiento = vencimiento,
+                FechaGeneracion = hoy, FechaVencimiento = fechaAjustada, FechaVencimientoBase = vencimiento,
                 CreadoPorUsuarioId = usuario, CreadoUtc = DateTimeOffset.UtcNow
             });
         }
