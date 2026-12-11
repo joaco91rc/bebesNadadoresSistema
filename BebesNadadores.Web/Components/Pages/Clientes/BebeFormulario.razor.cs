@@ -17,6 +17,7 @@ namespace BebesNadadores.Web.Components.Pages.Clientes;
 
 public partial class BebeFormulario : ComponentBase
 {
+    [CascadingParameter] private BebesNadadores.Web.Components.Layout.ControlCajaObligatoria? ControlCaja { get; set; }
     private string? _bienvenidaUrl;
     private bool _altaFinalizada;
     [Inject] private Microsoft.JSInterop.IJSRuntime JSWhatsApp { get; set; } = default!;
@@ -941,6 +942,11 @@ public partial class BebeFormulario : ComponentBase
             }
             else
             {
+                if (_form.RegistrarPagoInicial && _form.MedioPagoInicial.IngresaACaja())
+                {
+                    if (ControlCaja is null) throw new InvalidOperationException("No se pudo iniciar el control de caja.");
+                    if (!await ControlCaja.VerificarCobroAsync()) return;
+                }
                 await BebeService.CrearAsync(_form);
                 _altaFinalizada = true;
                 // El alta ya se confirmó: un fallo de WhatsApp no debe repetirla.

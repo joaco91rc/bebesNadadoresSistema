@@ -2,7 +2,6 @@
 @using MudBlazor
 
 @inherits LayoutComponentBase
-@inject NavigationManager Navigation
 
 
 
@@ -11,11 +10,12 @@
     Theme="@BebesNadadoresTheme.Theme"
     @bind-IsDarkMode="_isDarkMode" />
 
-<ControlCajaObligatoria>
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
 
+
+<ControlCajaObligatoria>
 <div class="app-shell @(_menuCollapsed ? "menu-collapsed" : "")">
 
     @* =========================================================
@@ -46,7 +46,7 @@
         <main class="app-content">
 
             @* Un error no controlado muestra un aviso en lugar de congelar la pantalla. *@
-            <BnErrorBoundary @key="Navigation.Uri">
+            <BnErrorBoundary @ref="_errorBoundary">
                 @Body
             </BnErrorBoundary>
 
@@ -55,14 +55,26 @@
     </section>
 
 </div>
-
 </ControlCajaObligatoria>
+
 
 @code {
 
     private bool _isDarkMode = true;
 
     private bool _menuCollapsed;
+
+    private BnErrorBoundary? _errorBoundary;
+
+
+    /*
+     * Al navegar a otra pantalla se limpia el aviso de error.
+     */
+    protected override void OnParametersSet()
+    {
+        _errorBoundary?.Recover();
+    }
+
 
     private void ToggleTheme()
     {

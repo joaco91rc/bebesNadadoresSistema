@@ -1,10 +1,12 @@
 @using BebesNadadores.Domain.Enums
 
-@if (_estado == Paso.Libre)
-{
-    @ChildContent
-}
-else
+<div class="control-caja-contenido" inert="@_mostrar">
+    <CascadingValue Value="this" IsFixed="true">
+        @ChildContent
+    </CascadingValue>
+</div>
+
+@if (_mostrar)
 {
     <div class="control-caja-fondo">
         <section class="control-caja-dialogo" role="dialog" aria-modal="true" aria-labelledby="control-caja-titulo">
@@ -34,7 +36,7 @@ else
                 }
                 else if (_estado == Paso.Error)
                 {
-                    <p>No se pudo verificar la caja. Por seguridad, las operaciones quedan bloqueadas hasta que se pueda comprobar su estado.</p>
+                    <p>No se pudo verificar la caja. Por seguridad, no se puede registrar este pago en efectivo hasta comprobar su estado. Podés cancelar y seguir consultando.</p>
                 }
                 else
                 {
@@ -58,7 +60,7 @@ else
                     }
                     else if (_estado == Paso.AbrirHoy)
                     {
-                        <p>Todavía no hay una caja abierta para hoy. Registrá el efectivo inicial para habilitar el sistema.</p>
+                        <p>Todavía no hay una caja abierta para hoy. Registrá el efectivo inicial para continuar con el pago.</p>
                         <label for="control-caja-importe">Saldo inicial en efectivo *</label>
                         <input id="control-caja-importe" type="number" min="0" step="0.01" placeholder="Ingresá el importe inicial (puede ser 0)" @bind="_importe" @bind:event="oninput" disabled="@_procesando" />
                         <label for="control-caja-nota">Observaciones de apertura</label>
@@ -66,21 +68,18 @@ else
                     }
                     else if (_estado == Paso.ReabrirHoy)
                     {
-                        <p>La caja de hoy ya fue cerrada. Si terminó la jornada, podés cerrar sesión. Si necesitás seguir operando, reabrí la misma caja indicando el motivo. No se creará una segunda caja.</p>
+                        <p>La caja de hoy ya fue cerrada. Si no necesitás seguir cobrando, podés cancelar y continuar consultando. Para registrar este pago, reabrí la misma caja indicando el motivo. No se creará una segunda caja.</p>
                         <label for="control-caja-nota">Motivo de reapertura *</label>
                         <textarea id="control-caja-nota" rows="3" maxlength="300" @bind="_nota" @bind:event="oninput" disabled="@_procesando"></textarea>
                     }
                     <div class="control-caja-restriccion">
                         <MudIcon Icon="@Icons.Material.Filled.Lock" Size="Size.Small" />
-                        <span>El sistema se habilita automáticamente al verificar una caja abierta para hoy.</span>
+                        <span>El pago en efectivo solo puede continuar con una caja abierta para hoy. Si cancelás, no se registra el pago.</span>
                     </div>
                 }
             </div>
             <footer class="control-caja-footer">
-                <form method="post" action="/Account/Logout">
-                    <AntiforgeryToken />
-                    <button type="submit" class="control-caja-secundario" disabled="@_procesando">Cerrar sesión</button>
-                </form>
+                <button type="button" class="control-caja-secundario" @onclick="Cancelar" disabled="@(_procesando || _consultando)">Cancelar pago</button>
                 <div class="control-caja-acciones">
                     <button type="button" class="control-caja-secundario" @onclick="ReintentarAsync" disabled="@(_procesando || _consultando)">
                         <MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" /> Verificar

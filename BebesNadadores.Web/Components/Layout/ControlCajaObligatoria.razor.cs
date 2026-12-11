@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BebesNadadores.Web.Components.Layout;
 
-// La aplicación operativa no se monta hasta verificar la caja en el servidor.
-// No depende del reloj del navegador ni de un estado guardado en localStorage.
+// Coordinador de caja bajo demanda: solo se solicita desde un cobro/pago en efectivo.
+// La interfaz de consulta permanece montada y conserva sus formularios.
 public partial class ControlCajaObligatoria : ComponentBase, IAsyncDisposable
 {
     [Parameter] public RenderFragment? ChildContent { get; set; }
@@ -24,7 +24,7 @@ public partial class ControlCajaObligatoria : ComponentBase, IAsyncDisposable
     [Inject] private NavigationManager Navegacion { get; set; } = default!;
 
     private enum Paso { Verificando, Libre, CerrarAnterior, AbrirHoy, ReabrirHoy, Error }
-    private Paso _estado = Paso.Verificando;
+    private Paso _estado = Paso.Libre;
     private DateOnly _hoy;
     private Guid? _cajaObjetivo;
     private CajaDetalleDto? _anterior;
@@ -33,15 +33,16 @@ public partial class ControlCajaObligatoria : ComponentBase, IAsyncDisposable
     private string? _aviso;
     private string? _error;
     private bool _consultando, _procesando, _disposed;
-    private string? _ultimaRuta;
+    private TaskCompletionSource<bool>? _solicitud;
+    private bool _mostrar;
+    private string? _rutaSolicitud;
     private readonly CancellationTokenSource _vida = new();
-    private Task? _tareaRevision;
     private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("es-AR");
 
     private string Titulo => _estado switch
     {
         Paso.CerrarAnterior => "Hay una caja anterior sin cerrar",
-        Paso.AbrirHoy => "Abrí la caja para comenzar",
+        Paso.AbrirHoy => "Abrí la caja para registrar el pago",
         Paso.ReabrirHoy => "La caja de hoy está cerrada",
         Paso.Error => "No se pudo verificar la caja",
         _ => "Verificando caja"
@@ -73,49 +74,48 @@ public partial class ControlCajaObligatoria : ComponentBase, IAsyncDisposable
         catch (InvalidTimeZoneException) { return ahora.ToOffset(TimeSpan.FromHours(-3)); }
     }
 
-    protected override async Task OnParametersSetAsync()
+    // Se invoca únicamente al confirmar una operación en efectivo.
+    // Antes de las 08:00 no mostramos el asistente; el servicio de cobros
+    // conserva su validación normal de caja abierta para la fecha operativa.
+    public async Task<bool> VerificarCobroAsync()
     {
-        // Verificar de nuevo antes de montar una página al navegar.
-        if (_ultimaRuta != Navegacion.Uri)
-        {
-            _ultimaRuta = Navegacion.Uri;
-            if (_estado == Paso.Libre) _estado = Paso.Verificando;
-            await ConsultarAsync();
-        }
+        if (_disposed || _solicitud is not null) return false;
+        if (AhoraArgentina().Hour < 8) return true;
+
+        var solicitud = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _solicitud = solicitud;
+        _rutaSolicitud = Navegacion.Uri;
+        _mostrar = false;
+        _aviso = null;
+        CambiarPaso(Paso.Verificando, DateOnly.FromDateTime(AhoraArgentina().DateTime));
+        await ConsultarAsync();
+        if (_disposed) return false;
+        if (_rutaSolicitud != Navegacion.Uri) Completar(false);
+        else if (_estado == Paso.Libre) Completar(true);
+        else _mostrar = true;
+        await InvokeAsync(StateHasChanged);
+        return await solicitud.Task;
     }
 
-    protected override Task OnAfterRenderAsync(bool firstRender)
-    {
-        // Solo en el circuito interactivo; no arrancar timers durante prerender.
-        if (firstRender) _tareaRevision = RevisarPeriodicamenteAsync(_vida.Token);
-        return Task.CompletedTask;
-    }
-
-    private async Task RevisarPeriodicamenteAsync(CancellationToken ct)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
-        try
-        {
-            while (await timer.WaitForNextTickAsync(ct))
-            {
-                await InvokeAsync(async () =>
-                {
-                    if (_disposed || _procesando || _consultando) return;
-                    await ConsultarAsync();
-                    if (!_disposed) StateHasChanged();
-                });
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (ObjectDisposedException) when (_disposed) { }
-        catch (InvalidOperationException) when (_disposed) { }
-    }
-
-    private async Task<bool> DebeControlarAsync(ClaimsPrincipal user, DateTimeOffset ahora)
-    {
-        // Los perfiles sin permiso de caja no pueden regularizarla y no se bloquean.
-        return ahora.Hour >= 8 && user.Identity?.IsAuthenticated == true
+    private async Task<bool> TienePermisoAsync(ClaimsPrincipal user)
+        => user.Identity?.IsAuthenticated == true
             && (await Autorizacion.AuthorizeAsync(user, PoliticasSistema.GestionCaja)).Succeeded;
+
+    private void Completar(bool continuar)
+    {
+        var solicitud = _solicitud;
+        continuar = continuar && _rutaSolicitud == Navegacion.Uri;
+        _rutaSolicitud = null;
+        _solicitud = null;
+        _mostrar = false;
+        _aviso = null;
+        CambiarPaso(Paso.Libre, DateOnly.FromDateTime(AhoraArgentina().DateTime));
+        solicitud?.TrySetResult(continuar);
+    }
+
+    private void Cancelar()
+    {
+        if (!_procesando && !_consultando) Completar(false);
     }
 
     private async Task ConsultarAsync(bool duranteOperacion = false)
@@ -127,9 +127,15 @@ public partial class ControlCajaObligatoria : ComponentBase, IAsyncDisposable
             var ahora = AhoraArgentina();
             var fecha = DateOnly.FromDateTime(ahora.DateTime);
             var auth = await Auth.GetAuthenticationStateAsync();
-            if (!await DebeControlarAsync(auth.User, ahora))
+            if (ahora.Hour < 8)
             {
                 CambiarPaso(Paso.Libre, fecha);
+                return;
+            }
+            if (!await TienePermisoAsync(auth.User))
+            {
+                CambiarPaso(Paso.Error, fecha);
+                _error = "No tenés permiso para regularizar la caja. Solicitá asistencia a un administrador.";
                 return;
             }
 
@@ -207,11 +213,13 @@ public partial class ControlCajaObligatoria : ComponentBase, IAsyncDisposable
     {
         _error = null;
         await ConsultarAsync();
+        if (_estado == Paso.Libre) Completar(true);
     }
 
     private async Task ConfirmarAsync()
     {
         if (!PuedeConfirmar || _disposed) return;
+        if (_rutaSolicitud != Navegacion.Uri) { Completar(false); return; }
         // Capturar el formulario antes de cualquier await: no aplicar un importe
         // de una caja a otra si cambia la fecha o el estado en otra terminal.
         var paso = _estado;
@@ -225,7 +233,7 @@ public partial class ControlCajaObligatoria : ComponentBase, IAsyncDisposable
         {
             var auth = await Auth.GetAuthenticationStateAsync();
             var ahora = AhoraArgentina();
-            if (!await DebeControlarAsync(auth.User, ahora)
+            if (!await TienePermisoAsync(auth.User) || ahora.Hour < 8
                 || !Guid.TryParse(auth.User.FindFirstValue(ClaimTypes.NameIdentifier), out var usuarioId)
                 || usuarioId == Guid.Empty)
                 throw new InvalidOperationException("No se pudo verificar el permiso de caja del usuario.");
@@ -266,18 +274,19 @@ public partial class ControlCajaObligatoria : ComponentBase, IAsyncDisposable
                 if (_estado != Paso.Libre) _error = mensaje;
             }
         }
-        finally { _procesando = false; }
+        finally
+        {
+            _procesando = false;
+            if (!_disposed && _estado == Paso.Libre) Completar(true);
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        _solicitud?.TrySetResult(false);
+        _solicitud = null;
         await _vida.CancelAsync();
-        if (_tareaRevision is not null)
-        {
-            try { await _tareaRevision; }
-            catch (OperationCanceledException) { }
-        }
         _vida.Dispose();
     }
 }

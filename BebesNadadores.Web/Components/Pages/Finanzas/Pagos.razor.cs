@@ -21,6 +21,7 @@ namespace BebesNadadores.Web.Components.Pages.Finanzas;
 
 public partial class Pagos : ComponentBase
 {
+    [CascadingParameter] private BebesNadadores.Web.Components.Layout.ControlCajaObligatoria? ControlCaja { get; set; }
     [Inject] private IDbContextFactory<AppDbContext> CuentaFactory {get;set;} = default!;
     private Guid? _cuentaEsperada;
     private bool _confirmarCuentaDistinta;
@@ -770,17 +771,6 @@ protected sealed class MovimientoCuentaViewModel
                 return false;
 
 
-            if (_pagoForm.MedioPago ==
-                    MedioPago.Efectivo
-                &&
-                (_cajaHoy is null ||
-                 _cajaHoy.Estado !=
-                    EstadoCaja.Abierta))
-            {
-                return false;
-            }
-
-
             if (
                 RequiereCuentaBancaria(
                     _pagoForm.MedioPago)
@@ -1366,26 +1356,6 @@ protected async Task LimpiarBusquedaAsync()
         }
 
 
-        if (_pagoForm.MedioPago ==
-            MedioPago.Efectivo)
-        {
-            _cajaHoy =
-                await CajaService
-                    .ObtenerHoyAsync();
-
-
-            if (_cajaHoy is null ||
-                _cajaHoy.Estado !=
-                    EstadoCaja.Abierta)
-            {
-                _errorPago =
-                    "No hay una caja abierta para el día de hoy.";
-
-                return;
-            }
-        }
-
-
         if (
             RequiereCuentaBancaria(
                 _pagoForm.MedioPago)
@@ -1411,6 +1381,19 @@ protected async Task LimpiarBusquedaAsync()
             _error =
                 null;
 
+            if (_pagoForm.MedioPago == MedioPago.Efectivo)
+            {
+                if (ControlCaja is null)
+                    throw new InvalidOperationException("No se pudo iniciar el control de caja.");
+                var continuar = await ControlCaja.VerificarCobroAsync();
+                _cajaHoy = await CajaService.ObtenerHoyAsync();
+                if (!continuar) return;
+                if (_cajaHoy is null || _cajaHoy.Estado != EstadoCaja.Abierta)
+                {
+                    _errorPago = "No hay una caja abierta para hoy. Abrila desde Caja antes de registrar el pago en efectivo.";
+                    return;
+                }
+            }
 
             var usuarioId =
                 await ObtenerUsuarioIdAsync();

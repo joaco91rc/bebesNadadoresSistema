@@ -864,6 +864,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         set => _bebeId = value?.ToString() ?? "";
     }
     private MedioPago _medioPago=MedioPago.Transferencia;
+    [CascadingParameter] private ControlCajaObligatoria? ControlCaja { get; set; }
     private bool _cargando=true,_guardando;
     private string? _mensaje,_error;
 
@@ -1029,6 +1030,11 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
             if(!Guid.TryParse(auth.User.FindFirstValue(ClaimTypes.NameIdentifier),out var usuario))
                 throw new InvalidOperationException("No se identificó el usuario que registra el cobro.");
             var cuenta=Guid.TryParse(_cuentaId,out var cuentaId)?cuentaId:(Guid?)null;
+            if (_modoReserva == "pagar" && _medioPago == MedioPago.Efectivo)
+            {
+                if (ControlCaja is null) throw new InvalidOperationException("No se pudo iniciar el control de caja.");
+                if (!await ControlCaja.VerificarCobroAsync()) return;
+            }
             await ReservaService.RegistrarAsync(new RegistrarReservaVacanteDto(
                 bebe,ciclo,turno,_medioPago,cuenta,usuario,_modoReserva == "pagar",nuevo));
             _mensaje = _modoReserva == "pagar"
@@ -1068,12 +1074,18 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
 
     private async Task CobrarPendienteAsync(Guid reservaId)
     {
+        if (_guardando) return;
         _guardando = true;
         _mensaje = _error = null;
         try
         {
             var usuarioId = await ObtenerUsuarioAsync();
             Guid? cuentaId = Guid.TryParse(_cuentaCobroId, out var cuenta) ? cuenta : null;
+            if (_medioPagoCobro == MedioPago.Efectivo)
+            {
+                if (ControlCaja is null) throw new InvalidOperationException("No se pudo iniciar el control de caja.");
+                if (!await ControlCaja.VerificarCobroAsync()) return;
+            }
             await ReservaService.CobrarPendienteAsync(reservaId, _medioPagoCobro, cuentaId, usuarioId);
             CerrarAcciones();
             await CargarAsync();

@@ -1,11 +1,13 @@
+.control-caja-contenido { display: contents; }
 .control-caja-fondo {
     position: fixed;
     inset: 0;
-    z-index: 1500;
+    z-index: 12000;
     display: grid;
     place-items: center;
     padding: 24px;
-    background: radial-gradient(ellipse at 20% 0%, rgba(18, 114, 163, .25), transparent 62%), var(--mud-palette-background);
+    background: rgba(4, 18, 30, .72);
+    backdrop-filter: blur(3px);
     overflow: auto;
 }
 .control-caja-dialogo {

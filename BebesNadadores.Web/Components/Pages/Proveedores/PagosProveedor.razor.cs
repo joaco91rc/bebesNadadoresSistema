@@ -14,6 +14,7 @@ namespace BebesNadadores.Web.Components.Pages.Proveedores;
 public partial class PagosProveedor
     : ComponentBase
 {
+    [CascadingParameter] private BebesNadadores.Web.Components.Layout.ControlCajaObligatoria? ControlCaja { get; set; }
     // =========================================================
     // INYECCIONES
     // =========================================================
@@ -322,6 +323,7 @@ public partial class PagosProveedor
 
     protected async Task RegistrarPagoAsync()
     {
+        if (_guardando) return;
         try
         {
             _guardando =
@@ -381,6 +383,12 @@ public partial class PagosProveedor
                     "No se pudo determinar el usuario autenticado.");
             }
 
+
+            if (_form.MedioPago == MedioPago.Efectivo)
+            {
+                if (ControlCaja is null) throw new InvalidOperationException("No se pudo iniciar el control de caja.");
+                if (!await ControlCaja.VerificarCobroAsync()) return;
+            }
 
             await PagoProveedorService
                 .RegistrarAsync(
