@@ -1182,9 +1182,6 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
 
             <div class="bn-payment-choice">
                 <strong>Tipo de operación: Cobro</strong>
-                <button type="button" class="secondary-action" @onclick="PasarABonificacion">
-                    <MudIcon Icon="@Icons.Material.Filled.Redeem" Size="Size.Small" /> Bonificación de cuota
-                </button>
             </div>
             <div class="modal-body">
 
@@ -1687,87 +1684,6 @@ else if (!string.IsNullOrWhiteSpace(_buscar))
             </footer>
         </section>
     </div>
-}
-
-@if (_modalBonificar && _cuenta is not null)
-{
-    <div class="modal-overlay" @onclick="() => { if (!_guardandoBonificacion) _modalBonificar = false; }">
-        <section class="payment-modal bn-simple-modal" @onclick:stopPropagation="true">
-            <header class="modal-header">
-                <div><span>BONIFICACIÓN · SIN INGRESO DE DINERO</span><h2>Bonificar cuota de @_cuenta.NombreCompleto</h2>
-                    <p>Podés cubrir todo o parte del saldo pendiente, dejando el usuario registrado y un motivo opcional.</p></div>
-                <button type="button" class="modal-close" @onclick="() => _modalBonificar = false">✕</button>
-            </header>
-            <div class="modal-body bn-bonif-form">
-                @if (!string.IsNullOrWhiteSpace(_errorOperacion)) { <div class="modal-error">@_errorOperacion</div> }
-                <div class="form-field"><label>Cuota a bonificar *</label>
-                    <select value="@(_cuotaBonificarId?.ToString() ?? string.Empty)" @onchange="BonificacionSeleccionada">
-                        <option value="">Seleccionar cuota</option>
-                        @foreach (var c in _cuenta.Cuotas.Where(x => x.Estado != EstadoCuota.Anulada && x.Saldo > 0).OrderBy(x => x.Periodo))
-                        {
-                            <option value="@c.Id">@FormatearPeriodo(c.Periodo) — pendiente @FormatearMoneda(c.Saldo)</option>
-                        }
-                    </select>
-                </div>
-                <div class="form-field"><label>Importe a bonificar *</label>
-                    <input type="number" min="0.01" step="0.01"
-                        value="@_importeBonificar.ToString(System.Globalization.CultureInfo.InvariantCulture)"
-                        @onchange="BonificacionImporteCambio" />
-                    <small>Para bonificación completa, dejá el importe igual al saldo pendiente.</small>
-                </div>
-                <div class="form-field"><label>Motivo (opcional)</label>
-                    <textarea maxlength="500" rows="3" placeholder="Ej.: beca, cortesía, excepción autorizada..."
-                        @bind="_motivoBonificar"></textarea>
-                </div>
-                <p class="bn-bonif-note">La bonificación reduce la deuda. No crea un Pago, ni movimiento de caja o banco, y figura en el control de bonificaciones.</p>
-            </div>
-            <footer class="modal-footer">
-                <button type="button" class="cancel-action" disabled="@_guardandoBonificacion" @onclick="() => _modalBonificar = false">Cancelar</button>
-                <button type="button" class="primary-action" disabled="@(_guardandoBonificacion || !_cuotaBonificarId.HasValue || _importeBonificar <= 0)" @onclick="SolicitarConfirmacionBonificacionAsync">
-                    @(_guardandoBonificacion ? "Guardando..." : "Confirmar bonificación")
-                </button>
-            </footer>
-        </section>
-    </div>
-}
-
-
-@if (_modalConfirmacionBonificacion && _cuenta is not null && _cuotaBonificarId.HasValue)
-{
-    var cuotaConfirmacion = _cuenta.Cuotas.FirstOrDefault(x => x.Id == _cuotaBonificarId.Value);
-    if (cuotaConfirmacion is not null)
-    {
-        <div class="modal-overlay" @onclick="() => { if (!_guardandoBonificacion) _modalConfirmacionBonificacion = false; }">
-            <section class="payment-modal bn-simple-modal bn-confirm-modal" @onclick:stopPropagation="true">
-                <header class="modal-header">
-                    <div>
-                        <span>CONFIRMAR ACCIÓN</span>
-                        <h2>Confirmar bonificación</h2>
-                        <p>Se registrará una bonificación sin generar ingreso de dinero en caja ni en banco.</p>
-                    </div>
-                    <button type="button" class="modal-close" @onclick="() => _modalConfirmacionBonificacion = false">✕</button>
-                </header>
-                <div class="modal-body">
-                    <div class="bn-confirm-summary">
-                        <div><small>Alumno</small><strong>@_cuenta.NombreCompleto</strong></div>
-                        <div><small>Período</small><strong>@FormatearPeriodo(cuotaConfirmacion.Periodo)</strong></div>
-                        <div><small>Importe a bonificar</small><strong>@FormatearMoneda(_importeBonificar)</strong></div>
-                        <div><small>Saldo actual</small><strong>@FormatearMoneda(cuotaConfirmacion.Saldo)</strong></div>
-                        @if (!string.IsNullOrWhiteSpace(_motivoBonificar))
-                        {
-                            <div class="full"><small>Motivo</small><strong>@_motivoBonificar</strong></div>
-                        }
-                    </div>
-                </div>
-                <footer class="modal-footer">
-                    <button type="button" class="cancel-action" disabled="@_guardandoBonificacion" @onclick="() => _modalConfirmacionBonificacion = false">Cancelar</button>
-                    <button type="button" class="primary-action" disabled="@_guardandoBonificacion" @onclick="ConfirmarBonificacionAsync">
-                        @(_guardandoBonificacion ? "Guardando..." : "Sí, registrar bonificación")
-                    </button>
-                </footer>
-            </section>
-        </div>
-    }
 }
 
 @code {

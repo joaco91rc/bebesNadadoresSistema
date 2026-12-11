@@ -6,6 +6,9 @@
 @using Microsoft.EntityFrameworkCore
 @using System.Security.Claims
 @using BebesNadadores.Web.Components.Shared
+@using BebesNadadores.Application.Turnera
+@using BebesNadadores.Web.Components.Shared.Utils
+@inject ITurneraService TurneraService
 @inject IReservaVacanteCicloService ReservaService
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject AuthenticationStateProvider AuthenticationStateProvider
@@ -196,6 +199,26 @@
             <option value="@ciclo.Id">@ciclo.Anio · inicio @ciclo.Desde.ToString("dd/MM/yyyy")</option>
         }
     </select>
+    @if (_ciclosAsociar.FirstOrDefault(x => x.Id.ToString() == _cicloFormalizacionId) is { } cicloAsociar)
+    {
+        <p class="rv-note">Estado de la grilla: <strong>@cicloAsociar.Estado</strong>. Publicar no crea inscripciones ni cobra cuotas.</p>
+        @if (cicloAsociar.Estado == EstadoCicloLectivo.Borrador)
+        {
+            @if (!_confirmarPublicacion)
+            {
+                <button type="button" class="rv-btn primary" disabled="@_guardando" @onclick="() => _confirmarPublicacion = true">Publicar ciclo @cicloAsociar.Anio</button>
+            }
+            else
+            {
+                <div class="rv-confirm">
+                    <strong>¿Publicar la grilla @cicloAsociar.Anio?</strong>
+                    <p>Se generarán las clases de ese ciclo sin cerrar ni modificar el ciclo actual.</p>
+                    <button type="button" class="rv-btn primary" disabled="@_guardando" @onclick="PublicarCicloAsync">Confirmar publicación</button>
+                    <button type="button" class="rv-btn ghost" disabled="@_guardando" @onclick="() => _confirmarPublicacion = false">Cancelar</button>
+                </div>
+            }
+        }
+    }
     <div class="rv-formal-actions">
         <button type="button" class="rv-btn" disabled="@(_guardando || string.IsNullOrWhiteSpace(_cicloFormalizacionId))"
             @onclick="PrevisualizarAsync">Revisar reservas antes de asociar</button>
@@ -389,6 +412,15 @@
             @foreach(var ciclo in _ciclos){<option value="@ciclo.Id">@ciclo.Anio · desde @ciclo.Desde.ToString("dd/MM/yyyy")</option>}
         </select>
         </div>
+        <div class="rv-modal-field">
+            <label>¿Para quién es la reserva?</label>
+            <select @bind="_tipoAlumno" disabled="@_guardando">
+                <option value="existente">Bebé ya registrado</option>
+                <option value="nuevo">Bebé nuevo · alta básica</option>
+            </select>
+        </div>
+        @if (!_nuevoBebe)
+        {
         <div class="rv-alumno-autocomplete rv-modal-field">
             <SelectorAlumnoReserva TAlumno="BebeItem"
                                    Alumnos="@_bebes"
@@ -397,6 +429,30 @@
                                    @bind-SelectedId="BebeSeleccionadoId"
                                    Disabled="@(_guardando || _cargando)" />
         </div>
+        }
+        else
+        {
+            <div class="rv-alta-basica">
+                <h3>Datos básicos del bebé</h3>
+                <p class="rv-note">Se crea la ficha y la reserva juntas. No se inscribe al bebé en el ciclo actual ni se generan cuotas o clases de diciembre.</p>
+                <div class="rv-form-grid">
+                    <div class="rv-modal-field"><label>Nombre *</label><input maxlength="100" @bind="_nuevoNombre" /></div>
+                    <div class="rv-modal-field"><label>Apellido *</label><input maxlength="100" @bind="_nuevoApellido" /></div>
+                    <div class="rv-modal-field"><label>Fecha de nacimiento *</label><BnNullableDatePicker @bind-Value="_nuevoNacimiento" MaxDate="@BebesNadadores.Domain.Common.FechaArgentina.Hoy" Disabled="@_guardando" /></div>
+                    <div class="rv-modal-field"><label>DNI (opcional)</label><input maxlength="20" @bind="_nuevoDni" /></div>
+                    <div class="rv-modal-field"><label>Sexo</label><select @bind="_nuevoSexo">@foreach (var sexo in Enum.GetValues<Sexo>()) { <option value="@sexo">@sexo</option> }</select></div>
+                </div>
+                <h3>Responsable principal</h3>
+                <div class="rv-form-grid">
+                    <div class="rv-modal-field"><label>Nombre *</label><input maxlength="100" @bind="_responsableNombre" /></div>
+                    <div class="rv-modal-field"><label>Apellido *</label><input maxlength="100" @bind="_responsableApellido" /></div>
+                    <div class="rv-modal-field"><label>DNI (opcional)</label><input maxlength="20" @bind="_responsableDni" /></div>
+                    <div class="rv-modal-field"><label>Vínculo</label><select @bind="_responsableRelacion">@foreach (var relacion in Enum.GetValues<RelacionResponsable>()) { <option value="@relacion">@relacion</option> }</select></div>
+                    <div class="rv-modal-field"><label>Teléfono / WhatsApp *</label><input type="tel" maxlength="50" @bind="_responsableTelefono" /></div>
+                    <div class="rv-modal-field"><label>Email (opcional)</label><input type="email" maxlength="200" @bind="_responsableEmail" /></div>
+                </div>
+            </div>
+        }
         <div class="rv-modal-field"><label for="rv-nivel">Nivel para el próximo ciclo</label>
         <select id="rv-nivel" value="@_nivelReservaId" @onchange="CambiarNivelReserva">
             <option value="">Elegí un nivel</option>
@@ -754,7 +810,10 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
  .rv-page .rv-modal-header, .rv-page .rv-modal-body { padding-left:16px; padding-right:16px; }
  .rv-page .rv-form-grid { grid-template-columns:1fr; }
 }
-</style>
+ .rv-page .rv-alta-basica { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--rv-border); border-radius: 14px; padding: 16px; background: var(--rv-tint); }
+ .rv-page .rv-alta-basica h3 { margin: 12px 0; }
+ .rv-page .rv-alta-basica h3:first-child { margin-top: 0; }
+ </style>
 @code {
     private string _buscarReserva = "";
     private int _paginaReserva, _paginaPendiente;
@@ -765,7 +824,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     private int TotalPaginas => Math.Max(1, (ReservasFiltradas.Count + 19) / 20);
     private int PaginaActual => Math.Clamp(_paginaReserva, 0, TotalPaginas - 1);
 
-    private sealed record CicloItem(Guid Id,int Anio,DateOnly Desde);
+    private sealed record CicloItem(Guid Id,int Anio,DateOnly Desde,EstadoCicloLectivo Estado);
     private sealed record BebeItem(Guid Id,string Nombre);
     private sealed record TurnoItem(Guid Id,Guid CicloId,Guid NivelId,string Nombre,DiaSemana Dia,TimeOnly Hora,int Cupo);
     private sealed record CuentaItem(Guid Id,string Nombre);
@@ -774,7 +833,15 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     private List<ReservaFormalizacionItemDto>? _vistaPrevia;
     private string _cicloFormalizacionId="", _turnoDestinoId="";
     private Guid? _cambiandoReservaId;
-    private bool _confirmarFormalizacion;
+    private bool _confirmarFormalizacion, _confirmarPublicacion;
+    private string _tipoAlumno = "existente";
+    private bool _nuevoBebe => _tipoAlumno == "nuevo";
+    private string _nuevoNombre = "", _nuevoApellido = "", _nuevoDni = "";
+    private DateOnly? _nuevoNacimiento;
+    private Sexo _nuevoSexo = Sexo.NoInformado;
+    private string _responsableNombre = "", _responsableApellido = "", _responsableDni = "", _responsableTelefono = "", _responsableEmail = "";
+    private RelacionResponsable _responsableRelacion = RelacionResponsable.Madre;
+
     private List<BebeItem> _bebes=[];
     private List<TurnoItem> _turnos=[];
     private List<CuentaItem> _cuentas=[];
@@ -808,17 +875,19 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
             var hoy=BebesNadadores.Domain.Common.FechaArgentina.Hoy;
             _ciclos=await db.CiclosLectivos.AsNoTracking()
                 .Where(x=>x.Anio>hoy.Year && x.FechaInicio>hoy && x.Estado!=EstadoCicloLectivo.Cerrado)
-                .OrderBy(x=>x.Anio).Select(x=>new CicloItem(x.Id,x.Anio,x.FechaInicio)).ToListAsync();
+                .OrderBy(x=>x.Anio).Select(x=>new CicloItem(x.Id,x.Anio,x.FechaInicio,x.Estado)).ToListAsync();
             if (_ciclos.Count == 0)
                 _cicloId = "";
             else if (!_ciclos.Any(x => x.Id.ToString() == _cicloId))
                 _cicloId = _ciclos[0].Id.ToString();
             _ciclosAsociar=await db.CiclosLectivos.AsNoTracking()
                 .Where(x=>x.FechaFin>=hoy && x.Estado!=EstadoCicloLectivo.Cerrado)
-                .OrderBy(x=>x.Anio).Select(x=>new CicloItem(x.Id,x.Anio,x.FechaInicio)).ToListAsync();
+                .OrderBy(x=>x.Anio).Select(x=>new CicloItem(x.Id,x.Anio,x.FechaInicio,x.Estado)).ToListAsync();
+            if (!_ciclosAsociar.Any(x => x.Id.ToString() == _cicloFormalizacionId))
+                _cicloFormalizacionId = _ciclos.FirstOrDefault()?.Id.ToString() ?? "";
             _bebes=await db.Bebes.AsNoTracking().Where(x=>x.Estado==EstadoBebe.Activo)
                 .OrderBy(x=>x.Apellido).ThenBy(x=>x.Nombre)
-                .Select(x=>new BebeItem(x.Id,x.Nombre+" "+x.Apellido)).ToListAsync();
+                .Select(x=>new BebeItem(x.Id,x.Nombre+" "+x.Apellido+(x.Dni != null ? " · DNI "+x.Dni : ""))).ToListAsync();
             var ciclosIds=_ciclosAsociar.Select(x=>x.Id).ToList();
             _turnos=await db.Turnos.AsNoTracking()
                 .Where(x=>x.CicloLectivoId.HasValue && ciclosIds.Contains(x.CicloLectivoId.Value)
@@ -868,6 +937,11 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         if (_guardando) return;
         _bebeId = ""; _nivelReservaId = ""; _turnoId = ""; _cuentaId = "";
         _modoReserva = "pagar"; _medioPago = MedioPago.Transferencia; _error = null;
+        _tipoAlumno = "existente";
+        _nuevoNombre = _nuevoApellido = _nuevoDni = "";
+        _nuevoNacimiento = null; _nuevoSexo = Sexo.NoInformado;
+        _responsableNombre = _responsableApellido = _responsableDni = _responsableTelefono = _responsableEmail = "";
+        _responsableRelacion = RelacionResponsable.Madre;
         _modalReserva = true;
     }
     private void CerrarNuevaReserva()
@@ -937,7 +1011,16 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         _guardando=true;_mensaje=null;_error=null;
         try{
             if(!Guid.TryParse(_cicloId,out var ciclo)) throw new InvalidOperationException("Elegí un ciclo futuro.");
-            if(!Guid.TryParse(_bebeId,out var bebe)) throw new InvalidOperationException("Elegí un alumno.");
+            var bebe = Guid.Empty;
+            NuevoBebeReservaDto? nuevo = null;
+            if (_nuevoBebe)
+            {
+                if (!_nuevoNacimiento.HasValue) throw new InvalidOperationException("Ingresá la fecha de nacimiento.");
+                nuevo = new NuevoBebeReservaDto(_nuevoNombre, _nuevoApellido, _nuevoNacimiento.Value,
+                    _nuevoSexo, _nuevoDni, _responsableNombre, _responsableApellido, _responsableDni,
+                    _responsableRelacion, _responsableTelefono, _responsableEmail);
+            }
+            else if (!Guid.TryParse(_bebeId, out bebe)) throw new InvalidOperationException("Elegí un alumno.");
             if(!Guid.TryParse(_nivelReservaId,out var nivel)) throw new InvalidOperationException("Elegí el nivel que cursará el alumno.");
             if(!Guid.TryParse(_turnoId,out var turno)) throw new InvalidOperationException("Elegí un turno.");
             if (!_turnos.Any(x => x.Id == turno && x.CicloId == ciclo && x.NivelId == nivel))
@@ -947,11 +1030,13 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
                 throw new InvalidOperationException("No se identificó el usuario que registra el cobro.");
             var cuenta=Guid.TryParse(_cuentaId,out var cuentaId)?cuentaId:(Guid?)null;
             await ReservaService.RegistrarAsync(new RegistrarReservaVacanteDto(
-                bebe,ciclo,turno,_medioPago,cuenta,usuario,_modoReserva == "pagar"));
+                bebe,ciclo,turno,_medioPago,cuenta,usuario,_modoReserva == "pagar",nuevo));
             _mensaje = _modoReserva == "pagar"
                 ? "Reserva de vacante y anticipo registrados correctamente."
                 : "Lugar guardado correctamente. El pago quedó pendiente y el cupo está ocupado.";
             _bebeId="";_turnoId="";_cuentaId="";
+            if (_nuevoBebe) _mensaje += " Ficha básica creada sin inscripción actual.";
+            _vistaPrevia = null; _confirmarFormalizacion = false;
             _modalReserva = false;
             await CargarAsync();
         }catch(Exception ex){_error=ex.Message;}
@@ -1017,9 +1102,28 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     private void CambiarCicloFormalizacion(ChangeEventArgs args)
     {
         _cicloFormalizacionId=args.Value?.ToString() ?? "";
+        _confirmarPublicacion = false;
         _vistaPrevia=null;
         _confirmarFormalizacion=false;
         _mensaje=null;
+    }
+
+    private async Task PublicarCicloAsync()
+    {
+        if (_guardando || !_confirmarPublicacion) return;
+        _guardando = true; _error = null; _mensaje = null;
+        try
+        {
+            if (!Guid.TryParse(_cicloFormalizacionId, out var ciclo))
+                throw new InvalidOperationException("Elegí un ciclo lectivo.");
+            var resultado = await TurneraService.PublicarCicloLectivoAsync(ciclo);
+            _confirmarPublicacion = false; _confirmarFormalizacion = false;
+            await CargarAsync();
+            _vistaPrevia = (await ReservaService.PrevisualizarFormalizacionAsync(ciclo)).ToList();
+            _mensaje = $"Grilla publicada. {resultado.SesionesGeneradas} clases nuevas. Ya podés asociar las reservas pagadas.";
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _guardando = false; }
     }
 
     private async Task PrevisualizarAsync()

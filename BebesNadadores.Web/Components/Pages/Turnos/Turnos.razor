@@ -12,6 +12,8 @@
 @using BebesNadadores.Application.CiclosLectivos
 @using BebesNadadores.Application.CiclosLectivos.Dtos
 
+@using BebesNadadores.Application.Inscripciones
+@inject IReservaVacanteCicloService ReservaVacantesService
 @inject ICicloLectivoService CicloLectivoService
 @inject ITurneraService TurneraService
 @inject IIndicadorFinancieroService IndicadoresFinancieros
@@ -168,6 +170,78 @@
        KPIs
        ========================================================= *@
 
+    <section class="cycle-toolbar turnera-cycle-main" aria-label="Ciclo lectivo de la turnera">
+        <div class="cycle-selector">
+            <label for="turnera-ciclo">Ciclo lectivo</label>
+            <div class="cycle-selector-row">
+                <select id="turnera-ciclo" value="@_cicloLectivoId" @onchange="CambiarCicloLectivo" disabled="@(_cargando || _publicandoCiclo || _guardando)">
+                    @if (_ciclosLectivos.Count == 0) { <option value="">Sin ciclos configurados</option> }
+                    @foreach (var ciclo in _ciclosLectivos.OrderByDescending(x => x.Anio))
+                    {
+                        <option value="@ciclo.Id">@ciclo.Anio · @ObtenerTextoEstadoCiclo(ciclo.Estado)</option>
+                    }
+                </select>
+            </div>
+        </div>
+        @if (_cicloLectivoSeleccionado is { } cicloVisible)
+        {
+            <div class="cycle-info">
+                <span class="cycle-state @ObtenerClaseEstadoCiclo(cicloVisible.Estado)">@ObtenerTextoEstadoCiclo(cicloVisible.Estado)</span>
+                <strong>@cicloVisible.FechaInicio.ToString("dd/MM/yyyy") — @cicloVisible.FechaFin.ToString("dd/MM/yyyy")</strong>
+            </div>
+            @if (cicloVisible.Estado == EstadoCicloLectivo.Borrador)
+            {
+                <div class="turnera-publicacion">
+                    @if (!_confirmarPublicacionCiclo)
+                    {
+                        <button type="button" class="publish-grid-button" disabled="@(_cargando || _publicandoCiclo)" @onclick="() => _confirmarPublicacionCiclo = true">Publicar ciclo @cicloVisible.Anio</button>
+                    }
+                    else
+                    {
+                        <span>¿Publicar las clases de @cicloVisible.Anio sin cerrar el ciclo actual?</span>
+                        <button type="button" class="publish-grid-button" disabled="@_publicandoCiclo" @onclick="PublicarCiclo">Confirmar</button>
+                        <button type="button" class="secondary-action" disabled="@_publicandoCiclo" @onclick="() => _confirmarPublicacionCiclo = false">Cancelar</button>
+                    }
+                </div>
+            }
+        }
+    </section>
+
+    @if (_cicloLectivoSeleccionado is { } cicloFuturo && cicloFuturo.FechaInicio > BebesNadadores.Domain.Common.FechaArgentina.Hoy)
+    {
+        <section class="turnera-proyeccion" aria-label="Ocupación prevista al inicio del ciclo">
+            <div class="proyeccion-header">
+                <div><span class="turnera-eyebrow">PRÓXIMO CICLO · @cicloFuturo.Anio</span><h2>Grilla semanal y cupos al inicio</h2>
+                <p>Incluye inscripciones y reservas de vacante, pagadas o pendientes, sin contar dos veces al mismo bebé. Las reservas sin asociar no son asistencias.</p></div>
+                <a class="secondary-action" href="/reservas-vacantes">Gestionar reservas</a>
+            </div>
+            @if (_cargando) { <p>Consultando cupos...</p> }
+            else if (_cuposCiclo.Count == 0) { <p>No hay horarios vigentes al inicio de este ciclo.</p> }
+            else
+            {
+                <div class="proyeccion-totales"><span><strong>@_cuposCiclo.Count</strong> turnos</span><span><strong>@_cuposCiclo.Sum(x => x.CupoTotal)</strong> cupos</span><span><strong>@_cuposCiclo.Sum(x => x.Ocupados)</strong> ocupados</span><span><strong>@_cuposCiclo.Sum(x => x.Disponibles)</strong> libres</span></div>
+                <div class="proyeccion-dias">
+                    @foreach (var grupo in _cuposCiclo.GroupBy(x => x.Dia).OrderBy(x => x.Key))
+                    {
+                        <div class="proyeccion-dia"><h3>@grupo.Key</h3>
+                            @foreach (var turno in grupo.OrderBy(x => x.Hora))
+                            {
+                                <article class="proyeccion-turno" @key="turno.TurnoId">
+                                    <strong>@turno.Hora.ToString("HH:mm") · @turno.Nivel</strong>
+                                    <span>@turno.Ocupados / @turno.CupoTotal ocupados · <b>@turno.Disponibles libres</b></span>
+                                    <div class="capacity-track"><div class="capacity-value" style="@EstiloCupoInicial(turno)"></div></div>
+                                    <small>@(turno.InscripcionesDirectas + turno.InscripcionesAsociadas) inscriptos · @turno.ReservasPendientes reservados sin asociar</small>
+                                </article>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+            @if (cicloFuturo.Estado == EstadoCicloLectivo.Borrador)
+            { <p class="field-help">La agenda de clases aparecerá al publicar el ciclo. La grilla y los cupos ya pueden consultarse.</p> }
+        </section>
+    }
+
     <section class="turnera-stats">
 
         <article class="turnera-stat">
@@ -185,7 +259,7 @@
                 </span>
 
                 <strong>
-                    @_agenda.Count(EsClaseOperativa)
+                    @_agenda.Count
                 </strong>
 
             </div>
@@ -275,6 +349,7 @@
             <button type="button"
                     class="nav-week-button"
                     title="Semana anterior"
+                    disabled="@(_cargando || _cicloLectivoSeleccionado is null || _inicioSemana <= ObtenerLunes(_cicloLectivoSeleccionado.FechaInicio))"
                     @onclick="SemanaAnterior">
 
                 <MudIcon Icon="@Icons.Material.Filled.ChevronLeft" />
@@ -298,6 +373,7 @@
             <button type="button"
                     class="nav-week-button"
                     title="Semana siguiente"
+                    disabled="@(_cargando || _cicloLectivoSeleccionado is null || _inicioSemana >= ObtenerLunes(_cicloLectivoSeleccionado.FechaFin))"
                     @onclick="SemanaSiguiente">
 
                 <MudIcon Icon="@Icons.Material.Filled.ChevronRight" />
@@ -365,7 +441,6 @@
             {
                 var sesiones =
                     ObtenerSesionesDia(dia);
-                var cierresDia = _cierresAgenda.Where(c => c.Fecha == dia).ToList();
 
                 <article class="day-column @(EsHoy(dia) ? "today" : "")">
 
@@ -391,16 +466,7 @@
 
                     <div class="day-content">
 
-                        @foreach (var cierre in cierresDia)
-                        {
-                            <div class="closure-day" role="status">
-                                <MudIcon Icon="@Icons.Material.Filled.EventBusy" Size="Size.Small" />
-                                <strong>@(cierre.TodoElDia ? "Natatorio cerrado" : "Cierre parcial")</strong>
-                                <span>@cierre.Descripcion</span>
-                                <small>@(cierre.TodoElDia ? "Todo el día" : $"{cierre.HoraDesde:HH:mm} – {cierre.HoraHasta:HH:mm}")</small>
-                            </div>
-                        }
-                        @if (sesiones.Count == 0 && cierresDia.Count == 0)
+                        @if (sesiones.Count == 0)
                         {
                             <div class="empty-day">
 
@@ -1918,13 +1984,18 @@
             <button type="button"
                     class="publish-grid-button"
                     disabled="@_publicandoCiclo"
-                    @onclick="PublicarCiclo">
+                    @onclick="ConfirmarOPublicarCiclo">
 
                 <MudIcon Icon="@Icons.Material.Filled.RocketLaunch"
                          Size="Size.Small" />
 
-                Publicar grilla
+                @(_confirmarPublicacionCiclo ? "Confirmar publicación" : "Publicar grilla")
             </button>
+            @if (_confirmarPublicacionCiclo)
+            {
+                <small>Se generarán las clases de este ciclo sin cerrar el actual.</small>
+                <button type="button" class="secondary-action" disabled="@_publicandoCiclo" @onclick="() => _confirmarPublicacionCiclo = false">Cancelar</button>
+            }
         }
        else
 {
@@ -1973,7 +2044,6 @@
                     <button class="secondary-action" @onclick='() => { _buscarAlumnoGrilla = ""; _turnosAlumno = null; }'>Limpiar</button>
                     @if (_turnosAlumno is not null) { <span>@_turnosAlumno.Count horarios fijos encontrados</span> }
                 </div>
-                <p class="template-info">Horarios fijos del ciclo. Los feriados y cierres se reflejan en la agenda por fecha, sin modificar la grilla habitual.</p>
                 <div class="weekly-template-grid">
 
                     @foreach (var dia in Enum.GetValues<DiaSemana>())
@@ -2340,7 +2410,10 @@ private EditarClaseFormModel _claseForm =
 
 private CicloLectivoDto? _cicloLectivoSeleccionado;
 
-private bool _publicandoCiclo;
+private bool _publicandoCiclo, _confirmarPublicacionCiclo;
+private List<DisponibilidadTurnoCicloDto> _cuposCiclo = [];
+private static string EstiloCupoInicial(DisponibilidadTurnoCicloDto turno) =>
+    $"width:{(turno.CupoTotal <= 0 ? 0 : Math.Clamp(turno.Ocupados * 100 / turno.CupoTotal, 0, 100))}%";
     private bool _generandoSesionesFaltantes;
 
     private bool _mostrarGrillaSemanal;
@@ -2390,7 +2463,7 @@ private bool _quitandoTurno;
     {
         if (string.IsNullOrWhiteSpace(_buscarAlumnoAgenda)) { _sesionesAlumno = null; return; }
         _buscandoAlumno = true;
-        try { _sesionesAlumno = (await TurneraService.BuscarSesionesAlumnoAsync(_buscarAlumnoAgenda, _agenda.Where(EsClaseOperativa).Select(s => s.Id).ToArray())).ToHashSet(); }
+        try { _sesionesAlumno = (await TurneraService.BuscarSesionesAlumnoAsync(_buscarAlumnoAgenda, _agenda.Select(s => s.Id).ToArray())).ToHashSet(); }
         catch (Exception ex) { _sesionesAlumno = null; _error = Errores.Mensaje(ex); }
         finally { _buscandoAlumno = false; }
     }
@@ -2405,7 +2478,6 @@ private bool _quitandoTurno;
     private Guid? _profesorHorario;
     private string _profesorNivelFiltro = "";
     private List<SesionClaseDto> _agenda = [];
-    private List<DiaNoLaborableDto> _cierresAgenda = [];
 
     private IReadOnlyList<NivelTurneraDto> _niveles =
         Array.Empty<NivelTurneraDto>();
@@ -2442,18 +2514,21 @@ private bool _quitandoTurno;
 
 
     private int TotalInscriptos =>
-        _agenda.Where(EsClaseOperativa).Sum(x => x.Inscriptos);
+        _agenda.Sum(x => x.Inscriptos);
 
 
     private int TotalVacantes =>
         _agenda
             .Where(x =>
-                x.Estado == EstadoSesionClase.Programada && EsClaseOperativa(x))
+                x.Estado ==
+                    EstadoSesionClase.Programada)
             .Sum(x => x.Vacantes);
 
 
     private int TotalCanceladas =>
-        _agenda.Count(x => x.Estado == EstadoSesionClase.Cancelada || EsSesionDeCierre(x));
+        _agenda.Count(x =>
+            x.Estado ==
+                EstadoSesionClase.Cancelada);
 
 
     private IEnumerable<DateOnly> DiasSemana =>
@@ -3385,47 +3460,14 @@ private static string ObtenerMesCorto(
 
 
     protected override async Task OnInitializedAsync()
-{
-    _inicioSemana =
-        ObtenerLunes(
-            DateOnly.FromDateTime(
-                DateTime.Today));
-
-
-
-    await CargarInicialAsync();
-
-
-    if (CicloLectivoDesdeQuery.HasValue)
     {
-        var ciclo =
-            _ciclosLectivos
-                .FirstOrDefault(x =>
-                    x.Id ==
-                    CicloLectivoDesdeQuery.Value);
-
-
-        if (ciclo is not null)
+        await CargarInicialAsync();
+        if (AbrirGrillaDesdeQuery)
         {
-            _cicloLectivoId =
-                ciclo.Id;
-
-            _cicloLectivoSeleccionado =
-                ciclo;
-                
+            _mostrarGrillaSemanal = true;
+            await CargarGrillaSemanalAsync();
         }
     }
-
-
-    if (AbrirGrillaDesdeQuery)
-    {
-        _mostrarGrillaSemanal =
-            true;
-
-        await CargarGrillaSemanalAsync();
-    }
-}
-
 
     private async Task CargarInicialAsync()
     {
@@ -3433,81 +3475,26 @@ private static string ObtenerMesCorto(
         {
             _cargando = true;
             _error = null;
-
-var ciclosTask =
-    CicloLectivoService.ListarAsync();
-
-            var nivelesTask =
-                TurneraService.ListarNivelesAsync();
-
-            var profesoresTask =
-                TurneraService.ListarProfesoresAsync();
-
-            var agendaTask =
-                TurneraService.ObtenerAgendaAsync(
-                    _inicioSemana,
-                    _inicioSemana.AddDays(6));
-
-
-           await Task.WhenAll(
-    nivelesTask,
-    profesoresTask,
-    agendaTask,
-    ciclosTask);
-
-    _ciclosLectivos =
-    (await ciclosTask)
-        .ToList();
-
-
-var anioActual =
-    DateTime.Today.Year;
-
-
-var cicloActual =
-    _ciclosLectivos
-        .FirstOrDefault(x =>
-            x.Anio ==
-            anioActual);
-
-
-cicloActual ??=
-    _ciclosLectivos
-        .OrderByDescending(x =>
-            x.Anio)
-        .FirstOrDefault();
-
-
-if (cicloActual is not null)
-{
-    _cicloLectivoId =
-        cicloActual.Id;
-
-    _cicloLectivoSeleccionado =
-        cicloActual;
-}
-
-
-            _niveles =
-                await nivelesTask;
-
-            _profesores =
-                await profesoresTask;
-
-            _cierresAgenda = await CargarCierresAgendaAsync(_inicioSemana);
-            _agenda = (await agendaTask).ToList();
+            var ciclosTask = CicloLectivoService.ListarAsync();
+            var nivelesTask = TurneraService.ListarNivelesAsync();
+            var profesoresTask = TurneraService.ListarProfesoresAsync();
+            await Task.WhenAll(ciclosTask, nivelesTask, profesoresTask);
+            _ciclosLectivos = (await ciclosTask).ToList();
+            _niveles = await nivelesTask;
+            _profesores = await profesoresTask;
+            var hoy = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
+            var ciclo = _ciclosLectivos.FirstOrDefault(x => x.Id == CicloLectivoDesdeQuery)
+                ?? _ciclosLectivos.FirstOrDefault(x => x.FechaInicio <= hoy && x.FechaFin >= hoy)
+                ?? _ciclosLectivos.FirstOrDefault(x => x.Anio == hoy.Year)
+                ?? _ciclosLectivos.OrderByDescending(x => x.Anio).FirstOrDefault();
+            _cicloLectivoId = ciclo?.Id;
+            _cicloLectivoSeleccionado = ciclo;
+            _inicioSemana = ObtenerLunes(FechaReferenciaGrilla());
+            await CargarAgendaAsync();
         }
-        catch (Exception ex)
-        {
-            _error =
-                Errores.Mensaje(ex);
-        }
-        finally
-        {
-            _cargando = false;
-        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _cargando = false; }
     }
-
 
     private async Task CargarAgendaAsync()
     {
@@ -3515,80 +3502,68 @@ if (cicloActual is not null)
         {
             _cargando = true;
             _error = null;
-
-            var desde = _inicioSemana;
-            var agenda = await TurneraService.ObtenerAgendaAsync(desde, desde.AddDays(6));
-            var cierres = await CargarCierresAgendaAsync(desde);
-            if (_inicioSemana != desde) return;
-            _cierresAgenda = cierres;
-            _agenda = agenda.ToList();
+            _agenda = [];
+            _cuposCiclo = [];
+            if (_cicloLectivoId is not { } cicloId) return;
+            var ciclo = await CicloLectivoService.ObtenerAsync(cicloId);
+            _cicloLectivoSeleccionado = ciclo;
+            if (ciclo is null) return;
+            var hoy = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
+            if (ciclo.FechaInicio > hoy)
+                _cuposCiclo = (await ReservaVacantesService.ObtenerDisponibilidadAsync(cicloId)).ToList();
+            // Aun cuando dos ciclos comparten una semana, no mezclar sesiones de otro ciclo.
+            var desde = _inicioSemana < ciclo.FechaInicio ? ciclo.FechaInicio : _inicioSemana;
+            var finSemana = _inicioSemana.AddDays(6);
+            var hasta = finSemana > ciclo.FechaFin ? ciclo.FechaFin : finSemana;
+            if (desde <= hasta && ciclo.Estado != EstadoCicloLectivo.Borrador)
+            {
+                var ids = (await TurneraService.ListarTurnosCicloAsync(cicloId, incluirBajas: true)).Select(x => x.Id).ToHashSet();
+                _agenda = (await TurneraService.ObtenerAgendaAsync(desde, hasta)).Where(x => ids.Contains(x.TurnoId)).ToList();
+            }
             await BuscarAlumnoAgendaAsync();
         }
-        catch (Exception ex)
-        {
-            _error =
-                Errores.Mensaje(ex);
-        }
-        finally
-        {
-            _cargando = false;
-        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _cargando = false; }
     }
-
 
     private async Task SemanaAnterior()
     {
-        _inicioSemana =
-            _inicioSemana.AddDays(-7);
-
+        if (_cargando || _cicloLectivoSeleccionado is not { } ciclo || _inicioSemana <= ObtenerLunes(ciclo.FechaInicio)) return;
+        _inicioSemana = _inicioSemana.AddDays(-7);
         await CargarAgendaAsync();
     }
-
 
     private async Task SemanaSiguiente()
     {
-        _inicioSemana =
-            _inicioSemana.AddDays(7);
-
+        if (_cargando || _cicloLectivoSeleccionado is not { } ciclo || _inicioSemana >= ObtenerLunes(ciclo.FechaFin)) return;
+        _inicioSemana = _inicioSemana.AddDays(7);
         await CargarAgendaAsync();
     }
-
 
     private async Task IrAHoy()
     {
-        _inicioSemana =
-            ObtenerLunes(
-                DateOnly.FromDateTime(
-                    DateTime.Today));
-
+        if (_cargando || _publicandoCiclo) return;
+        var hoy = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
+        var ciclo = _ciclosLectivos.FirstOrDefault(x => x.FechaInicio <= hoy && x.FechaFin >= hoy)
+            ?? _ciclosLectivos.FirstOrDefault(x => x.Anio == hoy.Year);
+        if (ciclo is not null)
+        {
+            _cicloLectivoId = ciclo.Id;
+            _cicloLectivoSeleccionado = ciclo;
+        }
+        _confirmarPublicacionCiclo = false;
+        _inicioSemana = ObtenerLunes(FechaReferenciaGrilla());
         await CargarAgendaAsync();
+        if (_mostrarGrillaSemanal) await CargarGrillaSemanalAsync();
     }
 
-
-    private async Task<List<DiaNoLaborableDto>> CargarCierresAgendaAsync(DateOnly desde)
-    {
-        var hasta = desde.AddDays(6);
-        var cierres = (await DiaNoLaborableService.ListarAsync(desde.Year)).ToList();
-        if (hasta.Year != desde.Year)
-            cierres.AddRange(await DiaNoLaborableService.ListarAsync(hasta.Year));
-        return cierres.Where(c => c.Activo && c.Fecha >= desde && c.Fecha <= hasta).ToList();
-    }
-
-    private bool EsSesionDeCierre(SesionClaseDto s) =>
-        s.Estado != EstadoSesionClase.Finalizada && _cierresAgenda.Any(c => c.Fecha == s.Fecha
-            && (c.TodoElDia || (c.HoraDesde.HasValue && c.HoraHasta.HasValue
-                && s.HoraInicio < c.HoraHasta.Value && c.HoraDesde.Value < s.HoraFin)));
-
-    private bool EsClaseOperativa(SesionClaseDto s) =>
-        s.Estado != EstadoSesionClase.Cancelada && !EsSesionDeCierre(s);
 
     private List<SesionClaseDto> ObtenerSesionesDia(
         DateOnly fecha)
     {
         return _agenda
             .Where(x =>
-                x.Fecha == fecha && !EsSesionDeCierre(x)
-                && (_sesionesAlumno == null || _sesionesAlumno.Contains(x.Id)))
+                x.Fecha == fecha && (_sesionesAlumno == null || _sesionesAlumno.Contains(x.Id)))
             .OrderBy(x =>
                 x.HoraInicio)
             .ToList();
@@ -4531,29 +4506,30 @@ if (_volverAGrillaDespuesDeGuardar)
             .ToUpperInvariant();
     }
 
-    private async Task CambiarCicloLectivo(
-    ChangeEventArgs e)
-{
-    if (!Guid.TryParse(
-        e.Value?.ToString(),
-        out var cicloId))
+    private async Task CambiarCicloLectivo(ChangeEventArgs e)
     {
-        return;
+        if (_cargando || _publicandoCiclo || !Guid.TryParse(e.Value?.ToString(), out var cicloId)) return;
+        var ciclo = _ciclosLectivos.FirstOrDefault(x => x.Id == cicloId);
+        if (ciclo is null) return;
+        _cicloLectivoId = ciclo.Id;
+        _cicloLectivoSeleccionado = ciclo;
+        _confirmarPublicacionCiclo = false;
+        _inicioSemana = ObtenerLunes(FechaReferenciaGrilla());
+        CerrarSesion();
+        await CargarAgendaAsync();
+        if (_mostrarGrillaSemanal) await CargarGrillaSemanalAsync();
     }
 
-
-    _cicloLectivoId =
-        cicloId;
-
-
-    await CargarGrillaSemanalAsync();
+private async Task ConfirmarOPublicarCiclo()
+{
+    if (!_confirmarPublicacionCiclo) { _confirmarPublicacionCiclo = true; return; }
+    await PublicarCiclo();
 }
 
 private async Task PublicarCiclo()
 {
-    if (!_cicloLectivoId.HasValue)
+    if (!_cicloLectivoId.HasValue || _publicandoCiclo || !_confirmarPublicacionCiclo)
         return;
-
 
     try
     {
@@ -4578,9 +4554,10 @@ private async Task PublicarCiclo()
             $"Se generaron {resultado.SesionesGeneradas} clases.";
 
 
-        await CargarGrillaSemanalAsync();
-
+        _confirmarPublicacionCiclo = false;
+        _ciclosLectivos = (await CicloLectivoService.ListarAsync()).ToList();
         await CargarAgendaAsync();
+        if (_mostrarGrillaSemanal) await CargarGrillaSemanalAsync();
     }
     catch (Exception ex)
     {

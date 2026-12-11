@@ -9,7 +9,13 @@ namespace BebesNadadores.Application.Inscripciones;
 public sealed record RegistrarReservaVacanteDto(
     Guid BebeId, Guid CicloLectivoId, Guid TurnoId,
     MedioPago MedioPago, Guid? CuentaBancariaId, Guid UsuarioId,
-    bool CobrarAhora = true);
+    bool CobrarAhora = true, NuevoBebeReservaDto? NuevoBebe = null);
+
+/// <summary>Alta básica sin inscripción ni cuota del ciclo actual.</summary>
+public sealed record NuevoBebeReservaDto(
+    string Nombre, string Apellido, DateOnly FechaNacimiento, Sexo Sexo, string? Dni,
+    string NombreResponsable, string ApellidoResponsable, string? DniResponsable,
+    RelacionResponsable Relacion, string Telefono, string? Email);
 
 public sealed record ReservaVacanteItemDto(
     Guid Id, Guid BebeId, string Bebe, int Anio, Guid TurnoId,

@@ -76,10 +76,12 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
             .OrderByDescending(x => x.FechaInicio)
             .ToListAsync(ct);
 
-        var inscripcion = inscripciones.FirstOrDefault(x =>
-            x.Estado == EstadoInscripcion.Activa
-            && (!x.FechaFin.HasValue || x.FechaFin.Value >= hoy)
-        );
+        // La inscripción de febrero puede asociarse en diciembre, pero no
+        // debe sustituir la inscripción vigente en el legajo antes de comenzar.
+        var candidatas = inscripciones.Where(x => x.Estado == EstadoInscripcion.Activa
+            && (!x.FechaFin.HasValue || x.FechaFin.Value >= hoy)).ToList();
+        var inscripcion = candidatas.FirstOrDefault(x => x.FechaInicio <= hoy)
+            ?? candidatas.Where(x => x.FechaInicio > hoy).OrderBy(x => x.FechaInicio).FirstOrDefault();
 
         var inscripcionDto = inscripcion is null ? null : MapearInscripcion(inscripcion, hoy);
         // La inscripcion preliminar existe aunque todavia no tenga turnos.

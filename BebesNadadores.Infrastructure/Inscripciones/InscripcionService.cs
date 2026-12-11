@@ -9,7 +9,6 @@ using BebesNadadores.Domain.Enums;
 using BebesNadadores.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using BebesNadadores.Application.Configuracion;
-using BebesNadadores.Infrastructure.Services.Turnera;
 
 namespace BebesNadadores.Infrastructure.Services.Inscripciones;
 
@@ -104,8 +103,9 @@ public sealed class InscripcionService(
                     &&
                     x.Estado == EstadoInscripcion.Activa
                     && (!x.FechaFin.HasValue || x.FechaFin.Value >= hoy))
-                .OrderByDescending(x =>
-                    x.FechaInicio)
+                .OrderByDescending(x => x.FechaInicio <= hoy)
+                .ThenByDescending(x => x.FechaInicio <= hoy ? (DateOnly?)x.FechaInicio : null)
+                .ThenBy(x => x.FechaInicio)
                 .FirstOrDefaultAsync(ct)
             ?? throw new InvalidOperationException(
                 "El bebé no posee una inscripción activa.");
@@ -119,8 +119,7 @@ public sealed class InscripcionService(
         // incluso si su inicio esta programado para el mes siguiente.
         if (dto.InscripcionEsperadaId.HasValue && dto.InscripcionEsperadaId.Value != actual.Id)
             throw new InvalidOperationException("La inscripción cambió. Volvé a abrir la ficha antes de guardar.");
-        var sinPrimeraRealizada = !await db.Asistencias.AnyAsync(a => a.InscripcionId == actual.Id && a.Estado == EstadoAsistencia.Presente, ct)
-            && !await PrimeraClasePendiente.InscripcionesConIngresoPrevio(db).AnyAsync(id => id == actual.Id, ct);
+        var sinPrimeraRealizada = !await db.Asistencias.AnyAsync(a => a.InscripcionId == actual.Id && a.Estado == EstadoAsistencia.Presente, ct);
         var esPreliminar = actual.Turnos.Count == 0 || (sinPrimeraRealizada && (actual.FechaInicio > hoy
             || await db.ReservasSesionesClase.AnyAsync(r => r.InscripcionId == actual.Id
                 && r.Tipo == TipoReservaSesion.InscripcionInicial && r.Estado == EstadoReservaSesion.Activa, ct)));
@@ -563,6 +562,7 @@ if (
         // CERRAR INSCRIPCIÓN ANTERIOR
         // =====================================================
 
+        var finOriginal = actual.FechaFin;
         actual.FechaFin =
             dto.AplicarDesde.AddDays(-1);
 
@@ -589,8 +589,8 @@ if (
                 FechaInicio =
                     dto.AplicarDesde,
 
-                FechaFin =
-                    null,
+                // No invadir una inscripción ya asociada al próximo ciclo.
+                FechaFin = finOriginal,
 
                 Estado =
                     EstadoInscripcion.Activa,

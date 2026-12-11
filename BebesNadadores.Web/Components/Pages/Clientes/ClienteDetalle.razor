@@ -750,7 +750,10 @@ else if (_legajo is not null)
                         else
                         {
                             <div class="plan-summary">
-
+                                @if (_legajo.InscripcionActual.FechaInicio > FechaArgentina.Hoy)
+                                {
+                                    <small>Inscripción futura · desde @_legajo.InscripcionActual.FechaInicio.ToString("dd/MM/yyyy")</small>
+                                }
                                 <strong>
                                     @_legajo.InscripcionActual.Plan
                                 </strong>
@@ -1219,7 +1222,7 @@ else if (_legajo is not null)
 
                         <div>
 
-                            <span>PLAN ACTUAL</span>
+                            <span>@(_legajo.InscripcionActual.FechaInicio > FechaArgentina.Hoy ? "INSCRIPCIÓN FUTURA" : "PLAN ACTUAL")</span>
 
                             <h3>
                                 @_legajo.InscripcionActual.Plan

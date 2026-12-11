@@ -108,8 +108,12 @@ public sealed class ReservaVacanteCicloService(
             || turno.VigenteDesde > ciclo.FechaInicio
             || (turno.VigenteHasta.HasValue && turno.VigenteHasta.Value < ciclo.FechaInicio))
             throw new InvalidOperationException("Seleccioná un turno vigente al inicio de ese ciclo futuro.");
-        var bebe = await db.Bebes.Include(x => x.Responsables).FirstOrDefaultAsync(x => x.Id == datos.BebeId, ct)
-            ?? throw new InvalidOperationException("El alumno no existe.");
+        if ((datos.BebeId == Guid.Empty) == (datos.NuevoBebe is null))
+            throw new InvalidOperationException("Seleccioná un alumno existente o completá el alta de uno nuevo, no ambos.");
+        var bebe = datos.NuevoBebe is { } nuevo
+            ? await CrearBebeReservaAsync(db, nuevo, datos.UsuarioId, hoy, ciclo.FechaInicio, ct)
+            : await db.Bebes.Include(x => x.Responsables).FirstOrDefaultAsync(x => x.Id == datos.BebeId, ct)
+                ?? throw new InvalidOperationException("El alumno no existe.");
         if (bebe.Estado != EstadoBebe.Activo)
             throw new InvalidOperationException("El alumno está inactivo.");
         // La restricción única sigue vigente. Una reserva impaga cancelada se puede
@@ -157,6 +161,78 @@ public sealed class ReservaVacanteCicloService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return reserva.Id;
+    }
+
+    private static async Task<Bebe> CrearBebeReservaAsync(
+        AppDbContext db, NuevoBebeReservaDto datos, Guid usuarioId, DateOnly hoy,
+        DateOnly inicioCiclo, CancellationToken ct)
+    {
+        static string Requerido(string? valor, int max, string campo)
+        {
+            var texto = valor?.Trim() ?? "";
+            if (texto.Length == 0 || texto.Length > max)
+                throw new InvalidOperationException($"Completá {campo} (máximo {max} caracteres).");
+            return texto;
+        }
+        static string? Dni(string? valor)
+        {
+            if (string.IsNullOrWhiteSpace(valor)) return null;
+            var texto = valor.Trim().Replace(".", "").Replace(" ", "").Replace("-", "");
+            if (texto.Length > 20 || texto.Length == 0 || !texto.All(char.IsAsciiDigit))
+                throw new InvalidOperationException("Ingresá un DNI válido, sólo números.");
+            return texto;
+        }
+        var nombre = Requerido(datos.Nombre, 100, "el nombre del bebé");
+        var apellido = Requerido(datos.Apellido, 100, "el apellido del bebé");
+        var dni = Dni(datos.Dni);
+        if (datos.FechaNacimiento == default || datos.FechaNacimiento > hoy)
+            throw new InvalidOperationException("Ingresá la fecha de nacimiento real del bebé.");
+        var bebe = new Bebe
+        {
+            Id = Guid.NewGuid(), Nombre = nombre, Apellido = apellido,
+            FechaNacimiento = datos.FechaNacimiento, Sexo = datos.Sexo, Dni = dni,
+            FechaAlta = hoy, Estado = EstadoBebe.Activo, CreadoPorUsuarioId = usuarioId
+        };
+        if (bebe.AlcanzoEdadMaxima(inicioCiclo))
+            throw new InvalidOperationException("El bebé tendrá 7 años o más al comienzo del ciclo.");
+        if (!Enum.IsDefined(datos.Sexo) || !Enum.IsDefined(datos.Relacion))
+            throw new InvalidOperationException("Revisá el sexo y vínculo seleccionados.");
+        if (await db.Bebes.AnyAsync(x => (dni != null && x.Dni == dni)
+            || (x.Nombre.ToLower() == nombre.ToLower() && x.Apellido.ToLower() == apellido.ToLower()
+                && x.FechaNacimiento == datos.FechaNacimiento), ct))
+            throw new InvalidOperationException("Ya existe una ficha coincidente. Seleccioná el bebé existente o revisá sus datos.");
+
+        var nombreResp = Requerido(datos.NombreResponsable, 100, "el nombre del responsable");
+        var apellidoResp = Requerido(datos.ApellidoResponsable, 100, "el apellido del responsable");
+        var telefono = Requerido(datos.Telefono, 50, "el teléfono del responsable");
+        var dniResp = Dni(datos.DniResponsable);
+        var email = datos.Email?.Trim() ?? "";
+        if (email.Length > 200 || (email.Length > 0 && !System.Net.Mail.MailAddress.TryCreate(email, out _)))
+            throw new InvalidOperationException("Revisá el correo electrónico del responsable.");
+        var responsable = dniResp is null ? null : await db.Responsables.SingleOrDefaultAsync(x => x.Dni == dniResp, ct);
+        if (responsable is not null && (!responsable.Activo
+            || !string.Equals(responsable.Nombre.Trim(), nombreResp, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(responsable.Apellido.Trim(), apellidoResp, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("El DNI del responsable ya existe con otros datos. Revisá la ficha antes de continuar.");
+        if (responsable is null)
+        {
+            responsable = new Responsable
+            {
+                Id = Guid.NewGuid(), Nombre = nombreResp, Apellido = apellidoResp, Dni = dniResp,
+                Telefono = telefono, WhatsApp = telefono, Email = email, Activo = true,
+                CreadoPorUsuarioId = usuarioId
+            };
+            db.Responsables.Add(responsable);
+        }
+        bebe.Responsables.Add(new BebeResponsable
+        {
+            BebeId = bebe.Id, ResponsableId = responsable.Id, Responsable = responsable,
+            Relacion = datos.Relacion, EsContactoPrincipal = true
+        });
+        db.Bebes.Add(bebe);
+        // Persistir dentro de la misma transacción: el cobrador puede consultar al responsable.
+        await db.SaveChangesAsync(ct);
+        return bebe;
     }
 
     /// <summary>
