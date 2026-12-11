@@ -66,3 +66,25 @@ tr.selected { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .footnote { margin: 0; padding: 13px 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
 @media(max-width: 1150px) { .filters { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media(max-width: 720px) { .daily-page { padding: 16px 12px 32px; } .filters, .summary-grid { grid-template-columns: minmax(0,1fr); } .summary-card .net strong { font-size: 16px; } .detail-scroll { max-height: 65vh; } }
+
+/* Detalle desplegable por cuenta, sin alterar el listado general. */
+.account-row { cursor: pointer; }
+.account-row:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.account-row.selected, .account-row.selected:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.account-link { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; }
+.account-link small { font-weight: 400; }
+.account-link ::deep .mud-icon-root { color: var(--accent); flex-shrink: 0; }
+.cash-link { min-height: 24px; }
+.account-detail-row[hidden] { display: none; }
+.account-detail-row > .account-detail-cell { padding: 0 12px 12px; background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+.account-detail { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); }
+.account-detail-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.account-detail-heading strong { color: var(--accent); font-size: 13px; }
+.account-detail-heading small { color: var(--muted); font-weight: 400; }
+.account-detail-heading .action { min-height: 32px; font-size: 12px; }
+.account-detail-scroll { max-height: min(48vh, 520px); overflow: auto; }
+.account-detail-table { min-width: 680px; }
+.account-detail-table th { position: sticky; top: 0; z-index: 1; }
+.account-detail-table th, .account-detail-table td { padding: 9px 12px; }
+.account-empty { min-height: 95px; padding: 16px; }
+@media(max-width: 720px) { .account-detail-row > .account-detail-cell { padding: 0 6px 8px; } .account-detail-scroll { max-height: 55vh; } }
