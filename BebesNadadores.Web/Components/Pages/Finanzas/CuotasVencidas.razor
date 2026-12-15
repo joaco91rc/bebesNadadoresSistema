@@ -29,7 +29,7 @@
         <div>
             <span class="deudas-eyebrow">FINANZAS · SEGUIMIENTO</span>
             <h1>Cuotas vencidas</h1>
-            <p>Alumnos con inscripción vigente y saldo vencido pendiente de pago. Revisá cada caso antes de enviar un recordatorio.</p>
+            <p>Alumnos con inscripción vigente, actividad en los últimos @MesesActividad meses calendario completos o en el mes actual y saldo vencido. También se incluyen las altas recientes. Revisá cada caso antes de enviar un recordatorio.</p>
         </div>
         <div class="deudas-actions">
             <a href="/pagos" class="deudas-button secondary"><MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small"/> Volver a Pagos</a>
@@ -51,7 +51,7 @@
     else
     {
         <section class="deudas-stats">
-            <div><small>Familias con deuda</small><strong>@_filas.Count</strong></div>
+            <div><small>Alumnos con deuda</small><strong>@_filas.Count</strong></div>
             <div><small>Cuotas vencidas</small><strong>@_filas.Sum(x => x.CuotasVencidas)</strong></div>
             <div><small>Saldo vencido total</small><strong>@Moneda(_filas.Sum(x => x.Deuda))</strong></div>
         </section>
@@ -62,7 +62,7 @@
                     <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small"/>
                     <input type="search" placeholder="Buscar bebé o responsable..." @bind="_busqueda" @bind:event="oninput" />
                 </label>
-                <span class="deudas-count">@FilasVisibles.Count familias</span>
+                <span class="deudas-count">@FilasVisibles.Count alumnos</span>
             </div>
 
             @if (FilasVisibles.Count == 0)
@@ -117,7 +117,7 @@
                     </table>
                 </div>
             }
-            <p class="deudas-footnote">Los importes se calculan sobre cuotas vencidas menos pagos imputados. Si existe una conciliación histórica pendiente, se deshabilita el recordatorio hasta revisar el caso. Abrir WhatsApp no significa que se haya enviado el mensaje.</p>
+            <p class="deudas-footnote">Actividad desde @(InicioVentanaActividad(FechaArgentina.Hoy).ToString("dd/MM/yyyy")) hasta hoy (dos meses calendario anteriores más el mes actual): asistencia presente o cobro de una cuota reciente. Se incluyen las altas de los últimos @DiasAltaReciente días. No se consideran actividad los turnos programados, las ausencias ni los anticipos de vacante. Las cuentas sin actividad se conservan en Pagos. Los importes se calculan sobre todas las cuotas vencidas menos pagos imputados. Si existe una conciliación histórica pendiente, se deshabilita el recordatorio hasta revisar el caso. Abrir WhatsApp no significa que se haya enviado el mensaje.</p>
         </section>
     }
 </div>
@@ -162,6 +162,54 @@
         finally { _revisando = null; }
     }
 
+    // Dos meses calendario anteriores más el mes actual: no basta con que la inscripción siga activa
+    // en una ficha importada. Se usa la fecha efectiva de la clase o del cobro,
+    // nunca la fecha de importación ni la creación automática de una cuota.
+    private const int MesesActividad = 2;
+    private const int DiasAltaReciente = 30;
+
+    private static DateOnly InicioVentanaActividad(DateOnly hoy)
+        => new DateOnly(hoy.Year, hoy.Month, 1).AddMonths(-MesesActividad);
+
+    private static IQueryable<Guid> BebesConActividad(AppDbContext db, DateOnly hoy)
+    {
+        var desde = InicioVentanaActividad(hoy);
+        var periodoDesde = desde;
+        var periodoActual = new DateOnly(hoy.Year, hoy.Month, 1);
+        var altaDesde = hoy.AddDays(-DiasAltaReciente);
+        // El comienzo del día argentino corresponde a las 03:00 UTC.
+        var desdeUtc = new DateTimeOffset(desde.ToDateTime(TimeOnly.MinValue),
+            TimeSpan.FromHours(-3)).ToUniversalTime();
+        var ahoraUtc = DateTimeOffset.UtcNow;
+
+        return db.Inscripciones.AsNoTracking()
+            .Where(i => i.Bebe.Estado == EstadoBebe.Activo
+                && i.Estado == EstadoInscripcion.Activa
+                && i.FechaInicio <= hoy
+                && (!i.FechaFin.HasValue || i.FechaFin.Value >= hoy)
+                && (
+                    // Altas genuinamente nuevas: no penalizar al bebé que aún
+                    // no tuvo su primera clase ni abonó su primera cuota.
+                    (i.Bebe.FechaAlta >= altaDesde && i.Bebe.FechaAlta <= hoy
+                        && i.FechaInicio >= altaDesde)
+                    || db.Asistencias.Any(a => a.BebeId == i.BebeId
+                        && a.Estado == EstadoAsistencia.Presente
+                        && a.SesionClase.Estado != EstadoSesionClase.Cancelada
+                        && a.SesionClase.Fecha >= desde
+                        && a.SesionClase.Fecha <= hoy)
+                    || db.ImputacionesPago.Any(ip => ip.Pago.BebeId == i.BebeId
+                        && ip.Cuota.Inscripcion.BebeId == i.BebeId
+                        && ip.Importe > 0m && ip.Pago.Importe > 0m
+                        && !ip.Pago.AnuladoUtc.HasValue
+                        && ip.Pago.FechaUtc >= desdeUtc && ip.Pago.FechaUtc <= ahoraUtc
+                        && ip.Cuota.Estado != EstadoCuota.Anulada
+                        && ip.Cuota.Periodo >= periodoDesde && ip.Cuota.Periodo <= periodoActual
+                        && !db.ReservasVacantesCiclo.Any(r => r.PagoId == ip.PagoId))
+                ))
+            .Select(i => i.BebeId)
+            .Distinct();
+    }
+
     private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("es-AR");
     private readonly List<FilaDeuda> _filas = [];
     private bool _cargando = true;
@@ -188,15 +236,13 @@
 
             // MISMA REGLA QUE PAGOS: solo cuotas vencidas y períodos hasta el mes actual.
             // Incluimos todas las imputaciones para calcular el saldo real, incluso pagos parciales.
+            var bebesConActividad = BebesConActividad(db, hoy);
             var cuotas = await db.Cuotas.AsNoTracking()
                 .Include(x => x.Imputaciones)
                 .Include(x => x.Inscripcion).ThenInclude(x => x.Bebe)
                 .Where(x => x.Estado != EstadoCuota.Anulada &&
                     x.FechaVencimiento < hoy && x.Periodo <= periodoActual
-                    && x.Inscripcion.Bebe.Estado == EstadoBebe.Activo
-                    && db.Inscripciones.Any(i => i.BebeId == x.Inscripcion.BebeId
-                        && i.Estado == EstadoInscripcion.Activa
-                        && i.FechaInicio <= hoy && (!i.FechaFin.HasValue || i.FechaFin.Value >= hoy)))
+                    && bebesConActividad.Contains(x.Inscripcion.BebeId))
                 .ToListAsync();
 
             var pendientes = cuotas.Select(x => new
@@ -259,6 +305,7 @@
         }
         catch (Exception)
         {
+            _filas.Clear();
             _error = "No fue posible consultar las cuotas vencidas. Revisá los logs de la aplicación.";
         }
         finally { _cargando = false; }
@@ -270,16 +317,14 @@
             return;
         try
         {
-        // La baja pudo registrarse desde otra terminal después de cargar la pantalla.
+        // La baja o la actividad pudieron cambiar desde otra terminal después de cargar la pantalla.
         await using (var db = await DbFactory.CreateDbContextAsync())
         {
             var hoy = FechaArgentina.Hoy;
-            if (!await db.Inscripciones.AnyAsync(i => i.BebeId == fila.BebeId
-                && i.Bebe.Estado == EstadoBebe.Activo && i.Estado == EstadoInscripcion.Activa
-                && i.FechaInicio <= hoy && (!i.FechaFin.HasValue || i.FechaFin.Value >= hoy)))
+            if (!await BebesConActividad(db, hoy).AnyAsync(id => id == fila.BebeId))
             {
                 await CargarAsync();
-                _error = "El alumno ya no tiene una inscripción vigente.";
+                _error = "El alumno ya no tiene una inscripción vigente con actividad reciente.";
                 return;
             }
         }
