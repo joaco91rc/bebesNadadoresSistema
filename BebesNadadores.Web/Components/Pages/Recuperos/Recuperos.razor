@@ -33,151 +33,77 @@
 
 
     <header class="recovery-header">
-
-
-
         <div class="header-main">
-
-
-
             @if (!ModoFicha)
-        {
-<button type="button"
-
-                    class="back-button"
-
-                    title="Volver"
-
-                    @onclick="Volver">
-
-
-
-                <MudIcon Icon="@Icons.Material.Filled.ArrowBack"
-
-                         Size="Size.Small" />
-
-
-
-            </button>
-        }
-
-
-
-
-
+            {
+                <button type="button" class="back-button" title="Volver" @onclick="Volver">
+                    <MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" />
+                </button>
+            }
             <div>
-
-
-
-                <span class="page-eyebrow">
-
-                    ASISTENCIA Y RECUPEROS
-
-                </span>
-
-
-
-                <h1>
-
-                    Recuperos
-
-                </h1>
-
-
-
-                <p>
-
-                    Administrá clases pendientes y lugares
-
-                    liberados para recuperar.
-
-                </p>
-
-
-
+                <span class="page-eyebrow">ASISTENCIA Y RECUPEROS</span>
+                <h1>Recuperos</h1>
+                <p>Administrá clases pendientes y lugares liberados para recuperar.</p>
             </div>
-
-
-
         </div>
 
-
-
-
-
-        @if (!ModoFicha)
-        {
-<AuthorizeView Policy="@PoliticasSistema.SoloAdministrador">
-            <Authorized>
-                <a class="secondary-action" href="/recuperos/regularizacion" style="text-decoration:none;align-self:center">Regularizar recuperos históricos</a>
-            </Authorized>
-        </AuthorizeView>
-        }
-
-        @if (!ModoFicha)
-        {
-<a href="/lista-espera" class="secondary-action" style="text-decoration:none;align-self:center">
-            Lista para recuperos
-        </a>
-        }
-
-        <div class="header-actions">
-
-
-
-            <button type="button"
-
-                    class="secondary-action"
-
-                    @onclick="IrSemanaActual">
-
-
-
-                <MudIcon Icon="@Icons.Material.Filled.Today"
-
-                         Size="Size.Small" />
-
-
-
+        <div class="header-actions" role="group" aria-label="Acciones de recuperos">
+            @if (!ModoFicha)
+            {
+                <AuthorizeView Policy="@PoliticasSistema.SoloAdministrador">
+                    <Authorized>
+                        <a class="secondary-action" href="/recuperos/regularizacion">
+                            Regularizar recuperos históricos
+                        </a>
+                    </Authorized>
+                </AuthorizeView>
+                <a href="/lista-espera" class="secondary-action">Lista para recuperos</a>
+            }
+            <button type="button" class="secondary-action" @onclick="IrSemanaActual">
+                <MudIcon Icon="@Icons.Material.Filled.Today" Size="Size.Small" />
                 Esta semana
-
-
-
             </button>
-
-
-
-
-
-            <button type="button"
-
-                    class="secondary-action"
-
-                    disabled="@_cargando"
-
-                    @onclick="RefrescarAsync">
-
-
-
-                <MudIcon Icon="@Icons.Material.Filled.Refresh"
-
-                         Size="Size.Small" />
-
-
-
+            <button type="button" class="secondary-action" disabled="@_cargando" @onclick="RefrescarAsync">
+                <MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" />
                 Actualizar
-
-
-
             </button>
-
-
-
+            <AuthorizeView Policy="@PoliticasSistema.GestionAdministrativa">
+                <button type="button" class="secondary-action header-primary-action" disabled="@(OperacionEnCurso || _manualAbierto)" @onclick="AbrirManualAsync">
+                    <MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" />
+                    Generar recupero manual
+                </button>
+            </AuthorizeView>
         </div>
-
-
-
     </header>
+
+    @if (_manualAbierto)
+    {
+        <section class="manual-credit-panel" aria-label="Generar recupero manual">
+            <div class="manual-credit-heading"><MudIcon Icon="@Icons.Material.Filled.Add" /> <strong>Generar recupero manual</strong></div>
+            <p>Otorga un recupero disponible, sin cancelar ninguna clase ni alterar asistencias.</p>
+            @if (!ModoFicha)
+            {
+                <MudAutocomplete T="AlumnoManual" @bind-Value="_alumnoManual" SearchFunc="BuscarAlumnoManualAsync"
+                    ToStringFunc="@(a => a?.Nombre ?? string.Empty)" Label="Alumno activo" Variant="Variant.Outlined"
+                    Clearable="true" ResetValueOnEmptyText="true" Disabled="@_guardandoManual" MinCharacters="2" />
+            }
+            else
+            {
+                <p>El recupero se acreditará al alumno de esta ficha.</p>
+            }
+            <label class="manual-credit-label">Motivo obligatorio
+                <textarea maxlength="500" rows="3" @bind="_motivoManual" @bind:event="oninput" disabled="@_guardandoManual" placeholder="Ej.: autorización administrativa por clase pendiente"></textarea>
+            </label>
+            <label class="manual-credit-check"><input type="checkbox" @bind="_manualSinVencimiento" disabled="@_guardandoManual" /> Sin vencimiento</label>
+            @if (!_manualSinVencimiento) { <small>Se aplica la vigencia configurada en el sistema, descontando el receso entre ciclos.</small> }
+            @if (!string.IsNullOrEmpty(_errorManual)) { <MudAlert Severity="Severity.Error">@_errorManual</MudAlert> }
+            <div class="manual-credit-actions">
+                <button type="button" class="secondary-action" disabled="@_guardandoManual" @onclick="CerrarManual">Cancelar</button>
+                <button type="button" class="secondary-action manual-credit-confirm" disabled="@(_guardandoManual || (!ModoFicha && _alumnoManual is null) || _motivoManual.Trim().Length < 5)" @onclick="GuardarManualAsync">Confirmar recupero</button>
+            </div>
+        </section>
+    }
+
 
     @if (!_cargando && _primerasPendientes.Count > 0)
     {
@@ -907,7 +833,7 @@
                                     <button type="button" class="@(_recuperacionSeleccionadaId == credito.RecuperacionId ? "primary-action" : "secondary-action")"
                                             @onclick="() => ElegirRecuperoAsync(credito.RecuperacionId)">
                                         @ObtenerTipoRecuperoTexto(credito.Tipo): @credito.FechaOrigen.ToString("dd/MM/yyyy")
-                                        @if (credito.Tipo != TipoRecuperacion.SaldoHistoricoVerificado)
+                                        @if (credito.Tipo is not (TipoRecuperacion.SaldoHistoricoVerificado or TipoRecuperacion.Manual))
                                         {
                                             <span> · @credito.HoraOrigen.ToString("HH:mm")</span>
                                         }
@@ -969,11 +895,12 @@
 
                                 <small>
                                     @recuperoSeleccionado.NivelOrigen
-                                    · @(recuperoSeleccionado.Tipo == TipoRecuperacion.SaldoHistoricoVerificado ? "acreditado" : "origen")
+                                    · @(recuperoSeleccionado.Tipo is (TipoRecuperacion.SaldoHistoricoVerificado or TipoRecuperacion.Manual) ? "acreditado" : "origen")
                                     @recuperoSeleccionado.FechaOrigen.ToString("dd/MM/yyyy")
                                     ·
                                     @ObtenerTextoVencimiento(recuperoSeleccionado)
                                 </small>
+                                @if (!string.IsNullOrWhiteSpace(recuperoSeleccionado.MotivoManual)) { <small>Motivo: @recuperoSeleccionado.MotivoManual</small> }
 
                             </div>
 
@@ -1837,7 +1764,7 @@
 
 
                                         @recupero.FechaOrigen.ToString("dd/MM/yyyy")
-                                        @if (recupero.Tipo != TipoRecuperacion.SaldoHistoricoVerificado)
+                                        @if (recupero.Tipo is not (TipoRecuperacion.SaldoHistoricoVerificado or TipoRecuperacion.Manual))
                                         {
                                             <span> · @recupero.HoraOrigen.ToString("HH:mm")</span>
                                         }

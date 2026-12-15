@@ -39,7 +39,8 @@ public sealed record RecuperacionActivaDto(
     TimeOnly? HoraUso,
     bool PermiteRestaurarOrigen = false,
     int? DiasVigenciaRestantes = null,
-    bool PermiteAdelantar = false);
+    bool PermiteAdelantar = false,
+    string? MotivoManual = null);
 
 
 // ============================================================

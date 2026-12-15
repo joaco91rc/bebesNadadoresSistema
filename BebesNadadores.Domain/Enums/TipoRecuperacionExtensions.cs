@@ -14,6 +14,7 @@ public static class TipoRecuperacionExtensions
             TipoRecuperacion.ClaseNoDictada => "Clase no dictada",
             TipoRecuperacion.InicioMitadDeMes => "Crédito anterior por inicio a mitad de mes",
             TipoRecuperacion.SaldoHistoricoVerificado => "Saldo histórico verificado",
+            TipoRecuperacion.Manual => "Recupero manual",
             _ => tipo.ToString()
         };
     }

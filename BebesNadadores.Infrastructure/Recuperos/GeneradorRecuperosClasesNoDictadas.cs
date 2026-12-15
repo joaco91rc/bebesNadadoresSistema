@@ -77,6 +77,25 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
     }
 
 
+    // Ejecutar dentro de la transacción de alta, después de guardar la inscripción.
+    // Solo cierres/feriados programados desde hoy; no concede créditos retroactivos.
+    public async Task<int> GenerarProgramadosParaBebesAsync(
+        AppDbContext db, IReadOnlyCollection<Guid> bebeIds, CancellationToken ct)
+    {
+        if (bebeIds.Count == 0) return 0;
+        var hoy = RegistradorCobros.ObtenerFechaArgentina();
+        var ultimo = await db.SesionesClase.AsNoTracking()
+            .Where(x => x.Fecha >= hoy && x.Estado == EstadoSesionClase.Cancelada
+                && x.DiaNoLaborable != null && x.DiaNoLaborable.Activo
+                && x.DiaNoLaborable.GeneraRecupero
+                && (x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.CierreNatatorio
+                    || x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.Feriado))
+            .MaxAsync(x => (DateOnly?)x.Fecha, ct);
+        return ultimo.HasValue
+            ? await GenerarAsync(db, hoy, ultimo.Value, ct, bebeIds.ToArray())
+            : 0;
+    }
+
     /*
      * Trabaja sobre el DbContext del llamador y guarda.
      * Devuelve la cantidad de recuperos creados.
@@ -85,7 +104,8 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
         AppDbContext db,
         DateOnly desde,
         DateOnly hasta,
-        CancellationToken ct)
+        CancellationToken ct,
+        Guid[]? soloBebesProgramados = null)
     {
         var hoy =
             RegistradorCobros.ObtenerFechaArgentina();
@@ -115,6 +135,8 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
                             && (x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.CierreNatatorio || x.DiaNoLaborable.Tipo == TipoDiaNoLaborable.Feriado))))
                 .ToListAsync(ct))
             .Where(GeneraRecupero)
+            .Where(x => soloBebesProgramados == null || x.DiaNoLaborable is
+                { Tipo: TipoDiaNoLaborable.CierreNatatorio or TipoDiaNoLaborable.Feriado })
             .ToList();
 
         if (sesiones.Count == 0)
@@ -146,26 +168,26 @@ public sealed class GeneradorRecuperosClasesNoDictadas(
                 .ToListAsync(ct))
             .Select(x => (x.BebeId, x.SesionOrigenId))
             .ToHashSet();
+        foreach (var local in db.Recuperaciones.Local.Where(x => x.SesionOrigenId.HasValue))
+            existentes.Add((local.BebeId, local.SesionOrigenId));
 
 
         // -----------------------------------------------------
         // Beneficiarios
         // -----------------------------------------------------
 
-        var inscripciones =
-            await db.InscripcionesTurnos
-                .AsNoTracking()
-                .Include(x => x.Inscripcion)
-                .Where(x => turnoIds.Contains(x.TurnoId))
-                .ToListAsync(ct);
+        var consultaInscripciones = db.InscripcionesTurnos.AsNoTracking()
+            .Include(x => x.Inscripcion).Where(x => turnoIds.Contains(x.TurnoId));
+        var consultaReservas = db.ReservasSesionesClase.AsNoTracking()
+            .Where(x => sesionIds.Contains(x.SesionClaseId) && x.Estado == EstadoReservaSesion.Activa);
+        if (soloBebesProgramados is not null)
+        {
+            consultaInscripciones = consultaInscripciones.Where(x => soloBebesProgramados.Contains(x.Inscripcion.BebeId));
+            consultaReservas = consultaReservas.Where(x => soloBebesProgramados.Contains(x.BebeId));
+        }
+        var inscripciones = await consultaInscripciones.ToListAsync(ct);
+        var reservasIniciales = await consultaReservas.ToListAsync(ct);
 
-        var reservasIniciales =
-            await db.ReservasSesionesClase
-                .AsNoTracking()
-                .Where(x =>
-                    sesionIds.Contains(x.SesionClaseId)
-                    && x.Estado == EstadoReservaSesion.Activa)
-                .ToListAsync(ct);
 
         var bebesDeBaja =
             (await db.Bebes

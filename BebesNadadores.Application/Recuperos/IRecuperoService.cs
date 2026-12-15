@@ -28,6 +28,9 @@ Task<IReadOnlyList<VacanteRecuperoDto>>
         CancellationToken ct = default);
 
 
+    Task<Guid> AcreditarManualAsync(Guid operacionId, Guid bebeId, string motivo,
+        bool sinVencimiento, Guid usuarioId, CancellationToken ct = default);
+
     Task RestaurarClaseOriginalAsync(Guid recuperacionId, Guid usuarioId, CancellationToken ct = default);
 
     Task LiberarReservaAsync(

@@ -1,3 +1,4 @@
+using BebesNadadores.Infrastructure.Services.Recuperos;
 using BebesNadadores.Application.Cuotas;
 using BebesNadadores.Application.Pagos;
 using Microsoft.Extensions.Logging;
@@ -16,6 +17,7 @@ public sealed class InscripcionService(
     IDbContextFactory<AppDbContext> factory,
     IConfiguracionSistemaService configuracionService,
     IPagoService pagoService,
+    GeneradorRecuperosClasesNoDictadas generadorCierres,
     ILogger<InscripcionService> logger)
     : IInscripcionService
 {
@@ -1198,7 +1200,7 @@ if (
 
 
     await db.SaveChangesAsync(ct);
-
+    await generadorCierres.GenerarProgramadosParaBebesAsync(db, [bebe.Id], ct);
 
     await transaction.CommitAsync(ct);
 }

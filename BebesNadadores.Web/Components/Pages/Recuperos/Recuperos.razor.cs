@@ -1,3 +1,4 @@
+using BebesNadadores.Web.Authorization;
 using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -18,12 +19,81 @@ public partial class Recuperos : ComponentBase
 {
     [Parameter] public Guid? BebeFichaId { get; set; }
     private bool ModoFicha => BebeFichaId.HasValue;
-    public bool OperacionEnCurso => _reservandoId.HasValue || _liberandoId.HasValue;
+    public bool OperacionEnCurso => _reservandoId.HasValue || _liberandoId.HasValue || _guardandoManual;
     private async Task ElegirRecuperoFichaAsync(ChangeEventArgs e)
     {
         if (!Guid.TryParse(e.Value?.ToString(), out var id)) { LimpiarRecuperoSeleccionado(); return; }
         if (!RecuperosDelBebe.Any(x => x.RecuperacionId == id)) return;
         await ElegirRecuperoAsync(id);
+    }
+
+    [Inject] private PermisosUsuario PermisosManual { get; set; } = null!;
+    private sealed record AlumnoManual(Guid Id, string Nombre);
+    private AlumnoManual? _alumnoManual;
+    private bool _manualAbierto, _guardandoManual, _manualSinVencimiento;
+    private string _motivoManual = string.Empty;
+    private string? _errorManual;
+    private Guid _operacionManual;
+
+    private async Task<IEnumerable<AlumnoManual>> BuscarAlumnoManualAsync(string? texto, CancellationToken ct)
+    {
+        if (ModoFicha || string.IsNullOrWhiteSpace(texto) || texto.Trim().Length < 2) return [];
+        await PermisosManual.ExigirAsync(PoliticasSistema.GestionAdministrativa);
+        await using var db = await DbFactory.CreateDbContextAsync(ct);
+        var filtro = "%" + texto.Trim() + "%";
+        var hoy = Hoy;
+        return await db.Bebes.AsNoTracking().Where(b => b.Estado == EstadoBebe.Activo
+            && EF.Functions.ILike(b.Nombre + " " + b.Apellido, filtro)
+            && db.Inscripciones.Any(i => i.BebeId == b.Id && i.Estado == EstadoInscripcion.Activa
+                && i.FechaInicio <= hoy && (!i.FechaFin.HasValue || i.FechaFin.Value >= hoy)))
+            .OrderBy(b => b.Apellido).ThenBy(b => b.Nombre).Take(40)
+            .Select(b => new AlumnoManual(b.Id, b.Nombre + " " + b.Apellido)).ToListAsync(ct);
+    }
+
+    private async Task AbrirManualAsync()
+    {
+        if (OperacionEnCurso || _manualAbierto) return;
+        await PermisosManual.ExigirAsync(PoliticasSistema.GestionAdministrativa);
+        _alumnoManual = BebeFichaId.HasValue ? null : (_alumnoSeleccionado is { } a ? new AlumnoManual(a.Id, a.Nombre) : null);
+        _operacionManual = Guid.NewGuid();
+        _motivoManual = string.Empty;
+        _manualSinVencimiento = false;
+        _errorManual = null;
+        _manualAbierto = true;
+    }
+
+    private void CerrarManual()
+    {
+        if (!_guardandoManual) _manualAbierto = false;
+    }
+
+    private async Task GuardarManualAsync()
+    {
+        var bebeId = BebeFichaId ?? _alumnoManual?.Id;
+        if (OperacionEnCurso || !bebeId.HasValue || !_manualAbierto) return;
+        _guardandoManual = true;
+        _errorManual = null;
+        try
+        {
+            await PermisosManual.ExigirAsync(PoliticasSistema.GestionAdministrativa);
+            var auth = await AuthState.GetAuthenticationStateAsync();
+            if (!Guid.TryParse(auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var usuario))
+                throw new InvalidOperationException("No se identificó al usuario.");
+            var id = await RecuperosService.AcreditarManualAsync(_operacionManual, bebeId.Value, _motivoManual, _manualSinVencimiento, usuario);
+            _manualAbierto = false;
+            await CargarAsync();
+            var nuevo = _panel?.Recuperos.FirstOrDefault(x => x.RecuperacionId == id);
+            if (nuevo is not null)
+            {
+                if (!ModoFicha) _alumnoSeleccionado = new RecuperoAlumnoOpcion(nuevo.BebeId, nuevo.Bebe,
+                    _panel!.Recuperos.Count(x => x.BebeId == nuevo.BebeId && x.Estado == EstadoRecuperacion.Disponible));
+                _bebeSeleccionadoId = nuevo.BebeId;
+                await ElegirRecuperoAsync(id);
+            }
+            _mensaje = "Recupero manual acreditado correctamente.";
+        }
+        catch (Exception ex) { if (_manualAbierto) _errorManual = Errores.Mensaje(ex); else _error = Errores.Mensaje(ex); }
+        finally { _guardandoManual = false; }
     }
 
     // =========================================================

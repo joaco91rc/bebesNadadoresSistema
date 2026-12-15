@@ -1,3 +1,4 @@
+using BebesNadadores.Infrastructure.Services.Recuperos;
 using System.Data;
 using BebesNadadores.Application.Inscripciones;
 using BebesNadadores.Domain.Entities;
@@ -10,7 +11,8 @@ namespace BebesNadadores.Infrastructure.Services.Inscripciones;
 
 public sealed class ReservaVacanteCicloService(
     IDbContextFactory<AppDbContext> factory,
-    RegistradorCobros cobrador) : IReservaVacanteCicloService
+    RegistradorCobros cobrador,
+    GeneradorRecuperosClasesNoDictadas generadorCierres) : IReservaVacanteCicloService
 {
     private const decimal ImporteReserva = 40000m;
 
@@ -363,6 +365,7 @@ public sealed class ReservaVacanteCicloService(
         var datos = await PrepararAsync(db, cicloLectivoId, ct);
         var errores = new List<string>();
         var asociadas = 0;
+        var nuevosBebes = new HashSet<Guid>();
         var previas = 0;
         var plan = datos.Plan;
         var hoyUtc = DateTimeOffset.UtcNow;
@@ -427,10 +430,15 @@ public sealed class ReservaVacanteCicloService(
             reserva.FechaFormalizacionUtc = hoyUtc;
             reserva.ModificadoUtc = hoyUtc;
             reserva.ModificadoPorUsuarioId = usuarioId;
+            nuevosBebes.Add(reserva.BebeId);
             asociadas++;
         }
 
-        if (asociadas > 0) await db.SaveChangesAsync(ct);
+        if (asociadas > 0)
+        {
+            await db.SaveChangesAsync(ct);
+            await generadorCierres.GenerarProgramadosParaBebesAsync(db, nuevosBebes, ct);
+        }
         await tx.CommitAsync(ct);
         return new FormalizacionCicloResultadoDto(asociadas, previas, errores.Count, errores);
     }

@@ -77,7 +77,8 @@ public enum TipoRecuperacion
 
     // Regalo por arrancar a mitad de mes (ver ReglasCuota)
     InicioMitadDeMes = 3,
-    SaldoHistoricoVerificado = 4
+    SaldoHistoricoVerificado = 4,
+    Manual = 5
 }
 
 public enum EstadoRecuperacion

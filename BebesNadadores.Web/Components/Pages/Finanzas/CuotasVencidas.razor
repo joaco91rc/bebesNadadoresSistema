@@ -29,7 +29,7 @@
         <div>
             <span class="deudas-eyebrow">FINANZAS · SEGUIMIENTO</span>
             <h1>Cuotas vencidas</h1>
-            <p>Familias con cuotas vencidas y saldo pendiente de pago. Revisá cada caso antes de enviar un recordatorio.</p>
+            <p>Alumnos con inscripción vigente y saldo vencido pendiente de pago. Revisá cada caso antes de enviar un recordatorio.</p>
         </div>
         <div class="deudas-actions">
             <a href="/pagos" class="deudas-button secondary"><MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small"/> Volver a Pagos</a>
@@ -62,7 +62,6 @@
                     <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small"/>
                     <input type="search" placeholder="Buscar bebé o responsable..." @bind="_busqueda" @bind:event="oninput" />
                 </label>
-                <label class="deudas-check"><input type="checkbox" @bind="_incluirInactivos" /> Incluir bebés inactivos</label>
                 <span class="deudas-count">@FilasVisibles.Count familias</span>
             </div>
 
@@ -166,13 +165,11 @@
     private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("es-AR");
     private readonly List<FilaDeuda> _filas = [];
     private bool _cargando = true;
-    private bool _incluirInactivos;
     private string _busqueda = string.Empty;
     private string? _error;
 
     private List<FilaDeuda> FilasVisibles => _filas
-        .Where(x => (_incluirInactivos || x.Activo) &&
-            (string.IsNullOrWhiteSpace(_busqueda) ||
+        .Where(x => (string.IsNullOrWhiteSpace(_busqueda) ||
              x.Bebe.Contains(_busqueda.Trim(), StringComparison.OrdinalIgnoreCase) ||
              (x.Responsable?.Contains(_busqueda.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)))
         .ToList();
@@ -195,7 +192,11 @@
                 .Include(x => x.Imputaciones)
                 .Include(x => x.Inscripcion).ThenInclude(x => x.Bebe)
                 .Where(x => x.Estado != EstadoCuota.Anulada &&
-                    x.FechaVencimiento < hoy && x.Periodo <= periodoActual)
+                    x.FechaVencimiento < hoy && x.Periodo <= periodoActual
+                    && x.Inscripcion.Bebe.Estado == EstadoBebe.Activo
+                    && db.Inscripciones.Any(i => i.BebeId == x.Inscripcion.BebeId
+                        && i.Estado == EstadoInscripcion.Activa
+                        && i.FechaInicio <= hoy && (!i.FechaFin.HasValue || i.FechaFin.Value >= hoy)))
                 .ToListAsync();
 
             var pendientes = cuotas.Select(x => new
@@ -267,11 +268,24 @@
     {
         if (string.IsNullOrWhiteSpace(fila.Telefono) || fila.ConciliacionPendiente || fila.SaldoSinImputar > 0)
             return;
+        try
+        {
+        // La baja pudo registrarse desde otra terminal después de cargar la pantalla.
+        await using (var db = await DbFactory.CreateDbContextAsync())
+        {
+            var hoy = FechaArgentina.Hoy;
+            if (!await db.Inscripciones.AnyAsync(i => i.BebeId == fila.BebeId
+                && i.Bebe.Estado == EstadoBebe.Activo && i.Estado == EstadoInscripcion.Activa
+                && i.FechaInicio <= hoy && (!i.FechaFin.HasValue || i.FechaFin.Value >= hoy)))
+            {
+                await CargarAsync();
+                _error = "El alumno ya no tiene una inscripción vigente.";
+                return;
+            }
+        }
 
         var mensaje = "Familia, se envía este mensaje automático luego de los días 10 de cada mes cuando en nuestro registro aún falta abonar la cuota, recuerden que el lugar de su pequeño está siendo reservado durante todo el mes y las clases ausentes con aviso previo  pueden reprogramarlas para no perderlas. Si les es más cómodo soliciten CBU para realizar transferencia.\nSi usted ha pactado otra fecha de pago desestime este aviso. Muchas gracias!!!!";
 
-        try
-        {
             var url = WhatsAppService.CrearUrl(fila.Telefono, mensaje);
             await JS.InvokeVoidAsync("abrirWhatsAppBebesNadadores", url);
         }

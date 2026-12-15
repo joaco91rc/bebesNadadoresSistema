@@ -1,3 +1,4 @@
+using BebesNadadores.Infrastructure.Services.Recuperos;
 using BebesNadadores.Application.Cuotas;
 using Microsoft.Extensions.Logging;
 using BebesNadadores.Application.Bebes;
@@ -15,6 +16,7 @@ namespace BebesNadadores.Infrastructure.Services.Bebes;
 public sealed class BebeService(
     IDbContextFactory<AppDbContext> factory,
     RegistradorCobros registradorCobros,
+    GeneradorRecuperosClasesNoDictadas generadorCierres,
     ILogger<BebeService> logger
 ) : IBebeService
 {
@@ -767,6 +769,7 @@ public sealed class BebeService(
         // =========================================================
 
         await db.SaveChangesAsync(ct);
+        await generadorCierres.GenerarProgramadosParaBebesAsync(db, [bebe.Id], ct);
 
         await transaction.CommitAsync(ct);
 

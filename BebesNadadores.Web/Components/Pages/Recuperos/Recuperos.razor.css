@@ -33,18 +33,23 @@
     margin-bottom: 20px;
 
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-
-    gap: 20px;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    min-width: 0;
 }
-
 
 .header-main {
     display: flex;
     align-items: flex-start;
-
+    flex: 1 1 300px;
+    min-width: 0;
     gap: 13px;
+}
+
+.header-main > div {
+    min-width: 0;
 }
 
 
@@ -138,10 +143,50 @@
 .header-actions {
     display: flex;
     align-items: center;
-
+    justify-content: flex-end;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    max-width: 100%;
+    min-width: 0;
     gap: 8px;
 }
 
+.header-actions .secondary-action {
+    min-height: 40px;
+    min-width: 0;
+    max-width: 100%;
+    white-space: nowrap;
+    text-align: center;
+    text-decoration: none;
+    line-height: 1.25;
+}
+
+.header-actions .secondary-action ::deep .mud-icon-root {
+    flex-shrink: 0;
+}
+
+.header-actions .header-primary-action {
+    border-color: transparent;
+    background: linear-gradient(135deg, #159ddd, #31c4ed);
+    color: #fff;
+    box-shadow: 0 5px 14px rgba(22, 157, 221, .16);
+}
+
+.header-actions .header-primary-action:hover:not(:disabled) {
+    color: #fff;
+    filter: brightness(1.06);
+}
+
+.header-actions .secondary-action:disabled {
+    opacity: .55;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.header-actions .secondary-action:focus-visible {
+    outline: 2px solid var(--mud-palette-primary);
+    outline-offset: 3px;
+}
 
 /* ============================================================
    BUTTONS
@@ -2539,11 +2584,16 @@
 
     .recovery-header {
         flex-direction: column;
+        align-items: stretch;
     }
 
+    .header-main {
+        flex: 0 1 auto;
+    }
 
     .header-actions {
         width: 100%;
+        justify-content: flex-start;
     }
 
 
@@ -2618,11 +2668,13 @@
 
     .header-actions {
         flex-direction: column;
+        align-items: stretch;
     }
 
-
-    .header-actions button {
+    .header-actions .secondary-action {
         width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 
 
@@ -2707,3 +2759,14 @@
 .recovery-in-profile .recovery-header { flex-wrap:wrap; }
 .recovery-in-profile .recovery-layout { grid-template-columns:minmax(0,1.3fr) minmax(270px,1fr); }
 @media(max-width:1000px) { .recovery-in-profile .recovery-layout { grid-template-columns:minmax(0,1fr); } .recovery-in-profile .recoveries-panel { grid-row:1; } }
+
+
+/* Acreditación manual: misma paleta y controles que Recuperos. */
+.manual-credit-panel { display:flex; flex-direction:column; gap:12px; max-width:780px; padding:20px; margin:16px 0; border:1px solid var(--mud-palette-lines-default); border-radius:14px; background:var(--mud-palette-surface); }
+.manual-credit-heading, .manual-credit-check, .manual-credit-actions { display:flex; align-items:center; gap:10px; }
+.manual-credit-panel p { margin:0; color:var(--mud-palette-text-secondary); }
+.manual-credit-label { display:flex; flex-direction:column; gap:6px; }
+.manual-credit-label textarea { resize:vertical; width:100%; box-sizing:border-box; border:1px solid var(--mud-palette-lines-default); border-radius:9px; padding:10px; background:var(--mud-palette-background); color:var(--mud-palette-text-primary); font:inherit; }
+.manual-credit-actions { justify-content:flex-end; flex-wrap:wrap; }
+.manual-credit-confirm { background:var(--mud-palette-primary); color:var(--mud-palette-primary-text); }
+.manual-credit-confirm:disabled { opacity:.55; cursor:not-allowed; }

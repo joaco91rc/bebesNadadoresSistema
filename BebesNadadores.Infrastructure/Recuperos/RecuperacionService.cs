@@ -1,3 +1,4 @@
+using BebesNadadores.Application.Configuracion;
 using System.Data;
 using BebesNadadores.Application.Recuperos;
 using BebesNadadores.Application.Recuperos.Dtos;
@@ -12,7 +13,8 @@ namespace BebesNadadores.Infrastructure.Services.Recuperos;
 
 public sealed class RecuperosService(
     IDbContextFactory<AppDbContext> factory,
-    ITurneraService turneraService)
+    ITurneraService turneraService,
+    IConfiguracionSistemaService configuracionService)
     : IRecuperosService
     {
     // La fecha de generación sigue siendo la de la clase original.
@@ -187,7 +189,7 @@ public sealed class RecuperosService(
 
                     (x.SesionOrigen?.HoraInicio ?? TimeOnly.MinValue),
 
-                    (x.SesionOrigen?.Turno.Nombre ?? "Saldo histórico verificado"),
+                    (x.SesionOrigen?.Turno.Nombre ?? x.Tipo.ObtenerTexto()),
 
                     x.SesionUsoId,
 
@@ -196,7 +198,8 @@ public sealed class RecuperosService(
                     x.SesionUso?.HoraInicio,
                     EsAusenciaRegularAvisada(x) && x.SesionOrigen is { Estado: EstadoSesionClase.Programada },
                     x.FechaVencimiento.HasValue ? VigenciaRecuperos.DiasRestantes(hoy, x.FechaVencimiento.Value, ciclosVigencia) : null,
-                    PuedeAdelantarse(x)))
+                    PuedeAdelantarse(x),
+                    x.Tipo == TipoRecuperacion.Manual ? x.ObservacionesRegularizacion : null))
             .ToList();
 
 
@@ -1405,6 +1408,54 @@ foreach (var solicitud in solicitudesEspera)
 
     // Restaurar no es reservar un recupero: devuelve el lugar habitual y
     // cancela el beneficio y su eventual reserva en una sola transacción.
+    public async Task<Guid> AcreditarManualAsync(Guid operacionId, Guid bebeId, string motivo,
+        bool sinVencimiento, Guid usuarioId, CancellationToken ct = default)
+    {
+        if (operacionId == Guid.Empty || usuarioId == Guid.Empty || bebeId == Guid.Empty)
+            throw new InvalidOperationException("No se identificó la operación, el alumno o el usuario.");
+        motivo = motivo?.Trim() ?? string.Empty;
+        if (motivo.Length < 5 || motivo.Length > 500)
+            throw new InvalidOperationException("Ingresá un motivo de 5 a 500 caracteres.");
+        var hoy = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
+        var configuracion = await configuracionService.ObtenerAsync(ct);
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var previo = await db.Recuperaciones.AsNoTracking().FirstOrDefaultAsync(r => r.Id == operacionId, ct);
+        if (previo != null)
+        {
+            if (previo.BebeId != bebeId || previo.Tipo != TipoRecuperacion.Manual || previo.CreadoPorUsuarioId != usuarioId)
+                throw new InvalidOperationException("La operación ya pertenece a otro registro.");
+            return previo.Id;
+        }
+        var opciones = await db.InscripcionesTurnos.AsNoTracking()
+            .Where(it => it.Inscripcion.BebeId == bebeId
+                && it.Inscripcion.Bebe.Estado == EstadoBebe.Activo
+                && it.Inscripcion.Estado == EstadoInscripcion.Activa
+                && it.Inscripcion.FechaInicio <= hoy
+                && (!it.Inscripcion.FechaFin.HasValue || it.Inscripcion.FechaFin.Value >= hoy)
+                && it.Turno.Estado == EstadoTurno.Activo && it.Turno.VigenteDesde <= hoy
+                && (!it.Turno.VigenteHasta.HasValue || it.Turno.VigenteHasta.Value >= hoy))
+            .Select(it => new { it.InscripcionId, it.Turno.NivelId }).Distinct().ToListAsync(ct);
+        if (opciones.Count != 1)
+            throw new InvalidOperationException("El alumno debe tener una inscripción vigente con un único nivel asignado.");
+        var opcion = opciones[0];
+        DateOnly? fechaBase = sinVencimiento ? null : hoy.AddDays(configuracion.DiasVigenciaRecupero);
+        var ciclos = await VigenciaRecuperos.ObtenerCiclosAsync(db, ct);
+        db.Recuperaciones.Add(new Recuperacion
+        {
+            Id = operacionId, BebeId = bebeId, InscripcionId = opcion.InscripcionId,
+            NivelOrigenId = opcion.NivelId, Tipo = TipoRecuperacion.Manual,
+            Estado = EstadoRecuperacion.Disponible, FechaGeneracion = hoy,
+            FechaVencimientoBase = fechaBase,
+            FechaVencimiento = fechaBase.HasValue ? VigenciaRecuperos.Calcular(hoy, fechaBase.Value, ciclos) : null,
+            ObservacionesRegularizacion = motivo, CreadoPorUsuarioId = usuarioId,
+            CreadoUtc = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return operacionId;
+    }
+
     public Task RestaurarClaseOriginalAsync(Guid recuperacionId, Guid usuarioId, CancellationToken ct = default)
         => ReintentoTransaccional.EjecutarAsync(
             () => RestaurarClaseOriginalInternoAsync(recuperacionId, usuarioId, ct), ct);
