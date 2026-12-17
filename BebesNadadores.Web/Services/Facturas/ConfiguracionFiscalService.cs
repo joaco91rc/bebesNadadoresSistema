@@ -65,7 +65,7 @@ public sealed class ConfiguracionFiscalService(IDbContextFactory<AppDbContext> f
         if (razon.Length is < 1 or > 200) throw new InvalidOperationException("Ingresá una razón social de hasta 200 caracteres.");
         if (correo.Length > 254 || !MailAddress.TryCreate(correo, out var direccion) || !string.Equals(direccion.Address, correo, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Ingresá un correo institucional válido.");
-        if (datos.DiasTolerancia is < 0 or > 30) throw new InvalidOperationException("La tolerancia debe estar entre 0 y 30 días.");
+        if (datos.DiasTolerancia is < 0 or > 90) throw new InvalidOperationException("La tolerancia debe estar entre 0 y 90 días.");
         var idUsuario = usuario.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException("No se pudo identificar al usuario.");
         var actor = $"{usuario.Identity?.Name ?? "Administrador"} ({idUsuario})";
         await using var db = await factory.CreateDbContextAsync();
