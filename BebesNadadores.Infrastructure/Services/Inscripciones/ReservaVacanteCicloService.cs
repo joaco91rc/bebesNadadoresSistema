@@ -14,7 +14,17 @@ public sealed class ReservaVacanteCicloService(
     RegistradorCobros cobrador,
     GeneradorRecuperosClasesNoDictadas generadorCierres) : IReservaVacanteCicloService
 {
-    private const decimal ImporteReserva = 40000m;
+    private static Task<bool> TieneInscripcionAnteriorAsync(AppDbContext db, Guid bebeId,
+        DateOnly inicioCiclo, CancellationToken ct) => db.Inscripciones.AsNoTracking().AnyAsync(i =>
+            i.BebeId == bebeId && i.FechaInicio < inicioCiclo && i.Estado != EstadoInscripcion.Cancelada, ct);
+
+    private static string ObservacionCobro(int anio, bool ingresoNuevo) => ingresoNuevo
+        ? $"Reserva vacante ciclo {anio} — pago adelantado primera cuota (nuevo ingreso)"
+        : $"Reserva vacante ciclo {anio} — anticipo para primera cuota";
+
+    private static string DetalleCobro(int anio, string turno, bool ingresoNuevo) => ingresoNuevo
+        ? $"Pago adelantado primera cuota · Ciclo {anio} · {turno}"
+        : $"Reserva de vacante · Ciclo {anio} · {turno}";
 
     /// <summary>
     /// Consulta de sólo lectura para el panel de vacantes del ciclo seleccionado.
@@ -128,18 +138,26 @@ public sealed class ReservaVacanteCicloService(
             throw new InvalidOperationException("Ya existe una reserva para este alumno y ciclo.");
 
 
+        var ingresoNuevo = datos.NuevoBebe is not null ||
+            !await TieneInscripcionAnteriorAsync(db, bebe.Id, ciclo.FechaInicio, ct);
+        if (!ingresoNuevo && datos.ImporteNuevoIngreso.HasValue)
+            throw new InvalidOperationException("La renovación conserva el importe fijo de reserva.");
+        var importe = ImportesReservaVacante.Validar(ingresoNuevo
+            ? datos.ImporteNuevoIngreso ?? ImportesReservaVacante.IngresoNuevo
+            : ImportesReservaVacante.Renovacion);
+
         Guid? pagoId = null;
         if (datos.CobrarAhora)
         {
             // Sólo aquí se registra dinero real y se afecta Caja/Banco.
             var responsableId = bebe.Responsables.OrderByDescending(x => x.EsContactoPrincipal)
                 .Select(x => (Guid?)x.ResponsableId).FirstOrDefault();
-            var detalle = $"Reserva de vacante · Ciclo {ciclo.Anio} · {turno.Nombre}";
+            var detalle = DetalleCobro(ciclo.Anio, turno.Nombre, ingresoNuevo);
             var cobro = await cobrador.RegistrarAsync(db,
-                new NuevoCobro(bebe, responsableId, ImporteReserva, datos.MedioPago,
+                new NuevoCobro(bebe, responsableId, importe, datos.MedioPago,
                     datos.CuentaBancariaId, null,
-                    $"Reserva vacante ciclo {ciclo.Anio} — anticipo para primera cuota",
-                    Array.Empty<Cuota>(), detalle, datos.UsuarioId, EsReservaVacante: true), ct);
+                    ObservacionCobro(ciclo.Anio, ingresoNuevo),
+                    Array.Empty<Cuota>(), detalle, datos.UsuarioId, EsReservaVacante: !ingresoNuevo), ct);
             pagoId = cobro.Pago.Id;
         }
 
@@ -150,7 +168,7 @@ public sealed class ReservaVacanteCicloService(
         };
         reserva.TurnoId = turno.Id;
         reserva.PagoId = pagoId;
-        reserva.Importe = ImporteReserva;
+        reserva.Importe = importe;
         reserva.Estado = EstadoReservaVacanteCiclo.Confirmada;
         reserva.FechaReservaUtc = DateTimeOffset.UtcNow;
         if (anterior is null)
@@ -243,7 +261,7 @@ public sealed class ReservaVacanteCicloService(
     /// </summary>
     public async Task<Guid> CobrarPendienteAsync(
         Guid reservaId, MedioPago medioPago, Guid? cuentaBancariaId, Guid usuarioId,
-        CancellationToken ct = default)
+        CancellationToken ct = default, decimal? importeNuevoIngreso = null)
     {
         if (usuarioId == Guid.Empty)
             throw new InvalidOperationException("No se identificó al usuario que registra el cobro.");
@@ -279,13 +297,18 @@ public sealed class ReservaVacanteCicloService(
         var responsableId = reserva.Bebe.Responsables
             .OrderByDescending(x => x.EsContactoPrincipal)
             .Select(x => (Guid?)x.ResponsableId).FirstOrDefault();
-        var detalle = $"Reserva de vacante · Ciclo {reserva.CicloLectivo.Anio} · {reserva.Turno.Nombre}";
+        var ingresoNuevo = !await TieneInscripcionAnteriorAsync(db, reserva.BebeId, reserva.CicloLectivo.FechaInicio, ct);
+        if (!ingresoNuevo && importeNuevoIngreso.HasValue)
+            throw new InvalidOperationException("No se puede modificar el importe de una renovación al cobrarla.");
+        var importe = ImportesReservaVacante.Validar(importeNuevoIngreso ?? reserva.Importe);
+        var detalle = DetalleCobro(reserva.CicloLectivo.Anio, reserva.Turno.Nombre, ingresoNuevo);
         var cobro = await cobrador.RegistrarAsync(db,
-            new NuevoCobro(reserva.Bebe, responsableId, reserva.Importe,
+            new NuevoCobro(reserva.Bebe, responsableId, importe,
                 medioPago, cuentaBancariaId, null,
-                $"Reserva vacante ciclo {reserva.CicloLectivo.Anio} — anticipo para primera cuota",
-                Array.Empty<Cuota>(), detalle, usuarioId, EsReservaVacante: true), ct);
+                ObservacionCobro(reserva.CicloLectivo.Anio, ingresoNuevo),
+                Array.Empty<Cuota>(), detalle, usuarioId, EsReservaVacante: !ingresoNuevo), ct);
 
+        reserva.Importe = importe;
         reserva.PagoId = cobro.Pago.Id;
         reserva.ModificadoUtc = DateTimeOffset.UtcNow;
         reserva.ModificadoPorUsuarioId = usuarioId;
@@ -330,10 +353,16 @@ public sealed class ReservaVacanteCicloService(
             .Include(x => x.CicloLectivo).Include(x => x.Turno).Include(x => x.Pago)
             .OrderByDescending(x => x.CicloLectivo.Anio).ThenBy(x => x.Bebe.Apellido)
             .ToListAsync(ct);
+        var ids = reservas.Select(x => x.BebeId).Distinct().ToList();
+        var primeras = await db.Inscripciones.AsNoTracking()
+            .Where(i => ids.Contains(i.BebeId) && i.Estado != EstadoInscripcion.Cancelada)
+            .GroupBy(i => i.BebeId).Select(g => new { BebeId = g.Key, Inicio = g.Min(i => i.FechaInicio) })
+            .ToDictionaryAsync(x => x.BebeId, x => x.Inicio, ct);
         return reservas.Select(x => new ReservaVacanteItemDto(x.Id, x.BebeId,
             $"{x.Bebe.Nombre} {x.Bebe.Apellido}".Trim(), x.CicloLectivo.Anio,
             x.TurnoId, x.Turno.Nombre, x.Importe, x.Estado, x.FechaReservaUtc, x.PagoId,
-            x.InscripcionId, x.FechaFormalizacionUtc, x.Pago?.FechaUtc)).ToList();
+            x.InscripcionId, x.FechaFormalizacionUtc, x.Pago?.FechaUtc,
+            !primeras.TryGetValue(x.BebeId, out var inicio) || inicio >= x.CicloLectivo.FechaInicio)).ToList();
     }
 
 

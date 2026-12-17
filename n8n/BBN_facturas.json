@@ -1,5 +1,5 @@
 {
-  "name": "BBN-06 | Facturas fiscales",
+  "name": "BBN | Factura y comprobantes de pago",
   "nodes": [
     {
       "id": "dffc2c75-0567-4a28-b537-c686cb58c2f4",
@@ -80,8 +80,9 @@
         -80
       ],
       "parameters": {
-        "jsCode": "const m=$json.mensaje; if(!m?.id || !m.destinatario || !m.pdfBase64) throw new Error('Factura incompleta'); return [{json:{id:m.id,destinatario:m.destinatario,asunto:m.asunto,html:'<p>Hola, familia:</p><p>Adjuntamos la factura fiscal emitida por Bebés Nadadores.</p><p>Muchas gracias.<br>Administración de Bebés Nadadores</p>'},binary:{factura:{data:m.pdfBase64,mimeType:'application/pdf',fileName:m.archivo,fileExtension:'pdf'}}}];"
-      }
+        "jsCode": "const m = $json.mensaje;\nif (!m?.id || !m.destinatario || !m.asunto || !m.comprobante || !m.fechaEmision || !m.importeTexto || !Array.isArray(m.comprobantesPago) || m.comprobantesPago.length === 0) throw new Error('Documentación fiscal incompleta');\nconst esc = v => String(v ?? '').replace(/[&<>\"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\nconst pdf = (base64, name) => {\n  if (typeof base64 !== 'string' || !base64.startsWith('JVBERi0') || !name || !name.toLowerCase().endsWith('.pdf')) throw new Error('PDF faltante o inválido');\n  return { data:base64, mimeType:'application/pdf', fileName:name, fileExtension:'pdf' };\n};\nconst binary = { factura: pdf(m.pdfBase64,m.archivo) };\nfor (const [i,a] of m.comprobantesPago.entries()) binary[`comprobante_${i+1}`] = pdf(a.pdfBase64,a.archivo);\nconst plural = m.comprobantesPago.length > 1;\nconst html = `<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f1f6fa;font-family:Arial,sans-serif;color:#17354b;\"><tr><td align=\"center\" style=\"padding:24px 10px;\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:600px;background:#fff;border:1px solid #d9e6ef;border-radius:12px;overflow:hidden;\"><tr><td align=\"center\" bgcolor=\"#0957a2\" style=\"padding:24px 20px;background:#0957a2;\"><table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" align=\"center\"><tr><td align=\"center\" bgcolor=\"#1fa9e6\" style=\"padding:12px;background:#1fa9e6;border-radius:12px;\"><img src=\"https://bebesnadadores.com/images/logoBebesTransparente.png\" width=\"82\" alt=\"Bebés Nadadores\" style=\"display:block;width:82px;max-width:100%;height:auto;border:0;\"></td></tr></table><h1 style=\"font-size:25px;color:#fff;margin:14px 0 5px;\">Bebés Nadadores</h1><p style=\"font-size:13px;color:#dcecff;margin:0;\">Administración</p></td></tr><tr><td style=\"padding:28px 24px;\"><h2 style=\"margin:0 0 16px;font-size:21px;color:#17354b;\">Tu factura y ${plural?'comprobantes':'comprobante'} de pago</h2><p style=\"line-height:1.6;\">Hola, familia:</p><p style=\"line-height:1.6;\">Adjuntamos la factura fiscal y ${plural?'los comprobantes de los pagos realizados':'el comprobante del pago realizado'} correspondientes a Bebés Nadadores.</p><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f0f7fc;border:1px solid #dce9f2;border-radius:8px;\"><tr><td style=\"padding:15px 16px;line-height:1.75;font-size:14px;\"><strong>Factura:</strong> ${esc(m.comprobante)}<br><strong>Fecha de emisión:</strong> ${esc(m.fechaEmision)}<br><strong>Importe facturado:</strong> ${esc(m.importeTexto)}</td></tr></table><p style=\"margin:20px 0 6px;font-weight:bold;\">Documentación adjunta</p><p style=\"margin:0 0 18px;line-height:1.6;\">Factura fiscal (PDF)<br>${plural?`${m.comprobantesPago.length} comprobantes de pago (PDF)`:'Comprobante de pago (PDF)'}</p><p style=\"line-height:1.6;\">Si tenés alguna consulta, podés responder a este correo o comunicarte con administración.</p><p style=\"line-height:1.6;margin:22px 0 0;\">¡Muchas gracias por acompañarnos!<br><strong>Administración de Bebés Nadadores</strong></p></td></tr><tr><td align=\"center\" bgcolor=\"#f0f6fa\" style=\"padding:16px;color:#607d8b;font-size:12px;\"><a href=\"https://bebesnadadores.com\" style=\"color:#0957a2;\">www.bebesnadadores.com</a></td></tr></table></td></tr></table>`;\nreturn [{json:{id:m.id,destinatario:m.destinatario,asunto:m.asunto,html,adjuntos:Object.keys(binary).join(',')},binary}];"
+      },
+      "onError": "continueErrorOutput"
     },
     {
       "id": "5d8a4903-83ec-40d2-a731-103290fdd38b",
@@ -100,10 +101,11 @@
         "html": "={{ $json.html }}",
         "options": {
           "appendAttribution": false,
-          "attachments": "factura"
+          "attachments": "={{ $json.adjuntos }}"
         }
       },
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "retryOnFail": false
     },
     {
       "id": "424da16d-c1d1-4dfc-92da-28d786d21078",
@@ -121,9 +123,12 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({id: $(\"Preparar correo\").first().json.id, enviado: true}) }}",
+        "jsonBody": "={{ JSON.stringify({id: $(\"Tomar mensaje\").first().json.mensaje.id, enviado: true}) }}",
         "options": {}
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
     },
     {
       "id": "416a9b7b-6d52-44e9-bf01-53d8ed95c192",
@@ -141,9 +146,12 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({id: $(\"Preparar correo\").first().json.id, enviado: false}) }}",
+        "jsonBody": "={{ JSON.stringify({id: $(\"Tomar mensaje\").first().json.mensaje.id, enviado: false}) }}",
         "options": {}
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
     }
   ],
   "connections": {
@@ -185,6 +193,13 @@
         [
           {
             "node": "Enviar correo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Registrar error",
             "type": "main",
             "index": 0
           }

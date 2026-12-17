@@ -1,0 +1,107 @@
+{
+  "name": "BBN | Prueba de factura y recibo (aislada)",
+  "nodes": [
+    {
+      "id": "d734064d-3423-41ae-a230-ce050bb17e57",
+      "name": "Ejecutar prueba manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "188d90ee-738b-41d4-857b-2591c93ac463",
+      "name": "Definir correo propio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const destinatario = \"REEMPLAZAR_CORREO\"; // Cambiar por tu correo personal\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(destinatario)) throw new Error(\"Configurá tu correo personal antes de ejecutar\");\nconst mensaje = {\"id\": \"prueba-aislada\", \"destinatario\": \"REEMPLAZAR_CORREO\", \"asunto\": \"PRUEBA | Factura y comprobante - Bebés Nadadores\", \"archivo\": \"Factura_PRUEBA.pdf\", \"pdfBase64\": \"JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSIC9GMiAzIDAgUgo+PgplbmRvYmoKMiAwIG9iago8PAovQmFzZUZvbnQgL0hlbHZldGljYSAvRW5jb2RpbmcgL1dpbkFuc2lFbmNvZGluZyAvTmFtZSAvRjEgL1N1YnR5cGUgL1R5cGUxIC9UeXBlIC9Gb250Cj4+CmVuZG9iagozIDAgb2JqCjw8Ci9CYXNlRm9udCAvSGVsdmV0aWNhLUJvbGQgL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcgL05hbWUgL0YyIC9TdWJ0eXBlIC9UeXBlMSAvVHlwZSAvRm9udAo+PgplbmRvYmoKNCAwIG9iago8PAovQ29udGVudHMgOCAwIFIgL01lZGlhQm94IFsgMCAwIDQyMCA1OTUgXSAvUGFyZW50IDcgMCBSIC9SZXNvdXJjZXMgPDwKL0ZvbnQgMSAwIFIgL1Byb2NTZXQgWyAvUERGIC9UZXh0IC9JbWFnZUIgL0ltYWdlQyAvSW1hZ2VJIF0KPj4gL1JvdGF0ZSAwIC9UcmFucyA8PAoKPj4gCiAgL1R5cGUgL1BhZ2UKPj4KZW5kb2JqCjUgMCBvYmoKPDwKL1BhZ2VNb2RlIC9Vc2VOb25lIC9QYWdlcyA3IDAgUiAvVHlwZSAvQ2F0YWxvZwo+PgplbmRvYmoKNiAwIG9iago8PAovQXV0aG9yIChhbm9ueW1vdXMpIC9DcmVhdGlvbkRhdGUgKEQ6MjAyNjEyMTYxNjM1NDArMDAnMDAnKSAvQ3JlYXRvciAoYW5vbnltb3VzKSAvS2V5d29yZHMgKCkgL01vZERhdGUgKEQ6MjAyNjEyMTYxNjM1NDArMDAnMDAnKSAvUHJvZHVjZXIgKFJlcG9ydExhYiBQREYgTGlicmFyeSAtIFwob3BlbnNvdXJjZVwpKSAKICAvU3ViamVjdCAodW5zcGVjaWZpZWQpIC9UaXRsZSAodW50aXRsZWQpIC9UcmFwcGVkIC9GYWxzZQo+PgplbmRvYmoKNyAwIG9iago8PAovQ291bnQgMSAvS2lkcyBbIDQgMCBSIF0gL1R5cGUgL1BhZ2VzCj4+CmVuZG9iago4IDAgb2JqCjw8Ci9GaWx0ZXIgWyAvQVNDSUk4NURlY29kZSAvRmxhdGVEZWNvZGUgXSAvTGVuZ3RoIDIzNQo+PgpzdHJlYW0KR2FyVzJhVTVtPSdMaGJGYEVmS09ELjRLbio/YnQhMXFJV0JkaFlsXDhvNEhUaisoMGwjRVFwYUVVRy5CaDJwZ04nYkV0RztaXTkvJFA7R1Q4OmEwUFN0KERWKmgzal1vJlxyNyhmPzZbJXA+VHEuVT11NitqNGwxOW4jbyVhOmJmWTEmWG1dUyxBVWVbR0U2PUoscVFVSlInQ0NTRXVDLzliW2phMzI1THM9W3RSY15CI251UyVfOnFXbT1gXDdiOipLRz9wSSFHS1srLjg2SUBBTzY1VDdiMCZsLT9HMlg6U05DTVE4Yld+PmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDkKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDYxIDAwMDAwIG4gCjAwMDAwMDAxMDIgMDAwMDAgbiAKMDAwMDAwMDIwOSAwMDAwMCBuIAowMDAwMDAwMzIxIDAwMDAwIG4gCjAwMDAwMDA1MTQgMDAwMDAgbiAKMDAwMDAwMDU4MiAwMDAwMCBuIAowMDAwMDAwODQzIDAwMDAwIG4gCjAwMDAwMDA5MDIgMDAwMDAgbiAKdHJhaWxlcgo8PAovSUQgCls8M2NmOTRiNTNjOTQ3NWM4YTE2MGM5YTUyZjAyMjc1Yzg+PDNjZjk0YjUzYzk0NzVjOGExNjBjOWE1MmYwMjI3NWM4Pl0KJSBSZXBvcnRMYWIgZ2VuZXJhdGVkIFBERiBkb2N1bWVudCAtLSBkaWdlc3QgKG9wZW5zb3VyY2UpCgovSW5mbyA2IDAgUgovUm9vdCA1IDAgUgovU2l6ZSA5Cj4+CnN0YXJ0eHJlZgoxMjI3CiUlRU9GCg==\", \"comprobante\": \"PRUEBA - NO FISCAL\", \"fechaEmision\": \"16/12/2026\", \"importeTexto\": \"$ 120.000,00 (ficticio)\", \"comprobantesPago\": [{\"archivo\": \"Comprobante_PRUEBA.pdf\", \"pdfBase64\": \"JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSIC9GMiAzIDAgUgo+PgplbmRvYmoKMiAwIG9iago8PAovQmFzZUZvbnQgL0hlbHZldGljYSAvRW5jb2RpbmcgL1dpbkFuc2lFbmNvZGluZyAvTmFtZSAvRjEgL1N1YnR5cGUgL1R5cGUxIC9UeXBlIC9Gb250Cj4+CmVuZG9iagozIDAgb2JqCjw8Ci9CYXNlRm9udCAvSGVsdmV0aWNhLUJvbGQgL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcgL05hbWUgL0YyIC9TdWJ0eXBlIC9UeXBlMSAvVHlwZSAvRm9udAo+PgplbmRvYmoKNCAwIG9iago8PAovQ29udGVudHMgOCAwIFIgL01lZGlhQm94IFsgMCAwIDQyMCA1OTUgXSAvUGFyZW50IDcgMCBSIC9SZXNvdXJjZXMgPDwKL0ZvbnQgMSAwIFIgL1Byb2NTZXQgWyAvUERGIC9UZXh0IC9JbWFnZUIgL0ltYWdlQyAvSW1hZ2VJIF0KPj4gL1JvdGF0ZSAwIC9UcmFucyA8PAoKPj4gCiAgL1R5cGUgL1BhZ2UKPj4KZW5kb2JqCjUgMCBvYmoKPDwKL1BhZ2VNb2RlIC9Vc2VOb25lIC9QYWdlcyA3IDAgUiAvVHlwZSAvQ2F0YWxvZwo+PgplbmRvYmoKNiAwIG9iago8PAovQXV0aG9yIChhbm9ueW1vdXMpIC9DcmVhdGlvbkRhdGUgKEQ6MjAyNjEyMTYxNjM1NDArMDAnMDAnKSAvQ3JlYXRvciAoYW5vbnltb3VzKSAvS2V5d29yZHMgKCkgL01vZERhdGUgKEQ6MjAyNjEyMTYxNjM1NDArMDAnMDAnKSAvUHJvZHVjZXIgKFJlcG9ydExhYiBQREYgTGlicmFyeSAtIFwob3BlbnNvdXJjZVwpKSAKICAvU3ViamVjdCAodW5zcGVjaWZpZWQpIC9UaXRsZSAodW50aXRsZWQpIC9UcmFwcGVkIC9GYWxzZQo+PgplbmRvYmoKNyAwIG9iago8PAovQ291bnQgMSAvS2lkcyBbIDQgMCBSIF0gL1R5cGUgL1BhZ2VzCj4+CmVuZG9iago4IDAgb2JqCjw8Ci9GaWx0ZXIgWyAvQVNDSUk4NURlY29kZSAvRmxhdGVEZWNvZGUgXSAvTGVuZ3RoIDI0MAo+PgpzdHJlYW0KR2FyV3E+bWw2PCdaVFppNUsuXEg2MD9CdERKXmozbGlnVSFGPm4nYiFgUEVZcS0rYksmLXA1NmNoSkxeYHNjXD5YOGw5QFBERmIhaSZRVStIZi1WRkRSSjooPWhfST9tLm4sUzJfZkcwbyxSNiQiJ1FKKi9sUWJqLS1kLWdESWI1T2kpZkVxOCxJZTRZO3IvXjkrS3EnYHUnMDNfOW48SCY9c0g8NG5XPCQpIUgsYC1DIj5ybXN1UEAvTlA5a0ZhNktbWjxDaF5DbUU/SyYja2djNjo5dSdVKXAxaW88bCxzWUJFXXBvYFElTTk8L34+ZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgOQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwNjEgMDAwMDAgbiAKMDAwMDAwMDEwMiAwMDAwMCBuIAowMDAwMDAwMjA5IDAwMDAwIG4gCjAwMDAwMDAzMjEgMDAwMDAgbiAKMDAwMDAwMDUxNCAwMDAwMCBuIAowMDAwMDAwNTgyIDAwMDAwIG4gCjAwMDAwMDA4NDMgMDAwMDAgbiAKMDAwMDAwMDkwMiAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9JRCAKWzxjMTBiNDA1YmFiMTljMzZkZTdkMDJiYjNmNmRlZmRjNz48YzEwYjQwNWJhYjE5YzM2ZGU3ZDAyYmIzZjZkZWZkYzc+XQolIFJlcG9ydExhYiBnZW5lcmF0ZWQgUERGIGRvY3VtZW50IC0tIGRpZ2VzdCAob3BlbnNvdXJjZSkKCi9JbmZvIDYgMCBSCi9Sb290IDUgMCBSCi9TaXplIDkKPj4Kc3RhcnR4cmVmCjEyMzIKJSVFT0YK\"}]};\nmensaje.destinatario=destinatario;\nreturn [{json:{mensaje}}];"
+      }
+    },
+    {
+      "id": "f059db7e-ba56-488d-a89d-2b67ab7d9bb3",
+      "name": "Preparar correo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const m = $json.mensaje;\nif (!m?.id || !m.destinatario || !m.asunto || !m.comprobante || !m.fechaEmision || !m.importeTexto || !Array.isArray(m.comprobantesPago) || m.comprobantesPago.length === 0) throw new Error('Documentación fiscal incompleta');\nconst esc = v => String(v ?? '').replace(/[&<>\"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\nconst pdf = (base64, name) => {\n  if (typeof base64 !== 'string' || !base64.startsWith('JVBERi0') || !name || !name.toLowerCase().endsWith('.pdf')) throw new Error('PDF faltante o inválido');\n  return { data:base64, mimeType:'application/pdf', fileName:name, fileExtension:'pdf' };\n};\nconst binary = { factura: pdf(m.pdfBase64,m.archivo) };\nfor (const [i,a] of m.comprobantesPago.entries()) binary[`comprobante_${i+1}`] = pdf(a.pdfBase64,a.archivo);\nconst plural = m.comprobantesPago.length > 1;\nconst html = `<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f1f6fa;font-family:Arial,sans-serif;color:#17354b;\"><tr><td align=\"center\" style=\"padding:24px 10px;\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:600px;background:#fff;border:1px solid #d9e6ef;border-radius:12px;overflow:hidden;\"><tr><td align=\"center\" bgcolor=\"#0957a2\" style=\"padding:24px 20px;background:#0957a2;\"><table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" align=\"center\"><tr><td align=\"center\" bgcolor=\"#1fa9e6\" style=\"padding:12px;background:#1fa9e6;border-radius:12px;\"><img src=\"https://bebesnadadores.com/images/logoBebesTransparente.png\" width=\"82\" alt=\"Bebés Nadadores\" style=\"display:block;width:82px;max-width:100%;height:auto;border:0;\"></td></tr></table><h1 style=\"font-size:25px;color:#fff;margin:14px 0 5px;\">Bebés Nadadores</h1><p style=\"font-size:13px;color:#dcecff;margin:0;\">Administración</p></td></tr><tr><td style=\"padding:28px 24px;\"><h2 style=\"margin:0 0 16px;font-size:21px;color:#17354b;\">Tu factura y ${plural?'comprobantes':'comprobante'} de pago</h2><p style=\"line-height:1.6;\">Hola, familia:</p><p style=\"line-height:1.6;\">Adjuntamos la factura fiscal y ${plural?'los comprobantes de los pagos realizados':'el comprobante del pago realizado'} correspondientes a Bebés Nadadores.</p><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f0f7fc;border:1px solid #dce9f2;border-radius:8px;\"><tr><td style=\"padding:15px 16px;line-height:1.75;font-size:14px;\"><strong>Factura:</strong> ${esc(m.comprobante)}<br><strong>Fecha de emisión:</strong> ${esc(m.fechaEmision)}<br><strong>Importe facturado:</strong> ${esc(m.importeTexto)}</td></tr></table><p style=\"margin:20px 0 6px;font-weight:bold;\">Documentación adjunta</p><p style=\"margin:0 0 18px;line-height:1.6;\">Factura fiscal (PDF)<br>${plural?`${m.comprobantesPago.length} comprobantes de pago (PDF)`:'Comprobante de pago (PDF)'}</p><p style=\"line-height:1.6;\">Si tenés alguna consulta, podés responder a este correo o comunicarte con administración.</p><p style=\"line-height:1.6;margin:22px 0 0;\">¡Muchas gracias por acompañarnos!<br><strong>Administración de Bebés Nadadores</strong></p></td></tr><tr><td align=\"center\" bgcolor=\"#f0f6fa\" style=\"padding:16px;color:#607d8b;font-size:12px;\"><a href=\"https://bebesnadadores.com\" style=\"color:#0957a2;\">www.bebesnadadores.com</a></td></tr></table></td></tr></table>`;\nreturn [{json:{id:m.id,destinatario:m.destinatario,asunto:m.asunto,html,adjuntos:Object.keys(binary).join(',')},binary}];"
+      }
+    },
+    {
+      "id": "88003a83-1df8-4228-a47c-b97eb3d8417d",
+      "name": "Enviar correo de prueba",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "fromEmail": "Bebés Nadadores <administracion@bebesnadadores.com>",
+        "toEmail": "={{ $json.destinatario }}",
+        "subject": "={{ $json.asunto }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "attachments": "={{ $json.adjuntos }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Ejecutar prueba manual": {
+      "main": [
+        [
+          {
+            "node": "Definir correo propio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Definir correo propio": {
+      "main": [
+        [
+          {
+            "node": "Preparar correo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar correo": {
+      "main": [
+        [
+          {
+            "node": "Enviar correo de prueba",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Argentina/Buenos_Aires",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

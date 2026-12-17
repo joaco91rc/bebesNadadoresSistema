@@ -9,7 +9,7 @@ namespace BebesNadadores.Application.Inscripciones;
 public sealed record RegistrarReservaVacanteDto(
     Guid BebeId, Guid CicloLectivoId, Guid TurnoId,
     MedioPago MedioPago, Guid? CuentaBancariaId, Guid UsuarioId,
-    bool CobrarAhora = true, NuevoBebeReservaDto? NuevoBebe = null);
+    bool CobrarAhora = true, NuevoBebeReservaDto? NuevoBebe = null, decimal? ImporteNuevoIngreso = null);
 
 /// <summary>Alta básica sin inscripción ni cuota del ciclo actual.</summary>
 public sealed record NuevoBebeReservaDto(
@@ -22,7 +22,7 @@ public sealed record ReservaVacanteItemDto(
     string Turno, decimal Importe, EstadoReservaVacanteCiclo Estado,
     DateTimeOffset FechaReservaUtc, Guid? PagoId,
     Guid? InscripcionId = null, DateTimeOffset? FechaFormalizacionUtc = null,
-    DateTimeOffset? FechaPagoUtc = null);
+    DateTimeOffset? FechaPagoUtc = null, bool EsIngresoNuevo = false);
 
 /// <summary>Evaluación de una reserva antes de crear su inscripción al ciclo.</summary>
 public sealed record ReservaFormalizacionItemDto(
@@ -43,6 +43,19 @@ public sealed record DisponibilidadTurnoCicloDto(
     int CupoTotal, int InscripcionesDirectas, int InscripcionesAsociadas,
     int ReservasPendientes, int Ocupados, int Disponibles);
 
+/// <summary>Importes de referencia; el de ingreso nuevo puede editarse al registrar el cobro.</summary>
+public static class ImportesReservaVacante
+{
+    public const decimal Renovacion = 40000m;
+    public const decimal IngresoNuevo = 140000m;
+    public static decimal Validar(decimal importe)
+    {
+        if (importe <= 0m || importe > 9999999999999999.99m || decimal.Round(importe, 2) != importe)
+            throw new InvalidOperationException("Ingresá un importe positivo válido, con hasta dos decimales.");
+        return importe;
+    }
+}
+
 public interface IReservaVacanteCicloService
 {
     Task<IReadOnlyList<DisponibilidadTurnoCicloDto>> ObtenerDisponibilidadAsync(
@@ -53,7 +66,7 @@ public interface IReservaVacanteCicloService
     /// <summary>Registrar el cobro de una reserva ya existente, sin reservar otro lugar.</summary>
     Task<Guid> CobrarPendienteAsync(
         Guid reservaId, MedioPago medioPago, Guid? cuentaBancariaId, Guid usuarioId,
-        CancellationToken ct = default);
+        CancellationToken ct = default, decimal? importeNuevoIngreso = null);
 
     /// <summary>Cancela únicamente reservas impagas no formalizadas, liberando el cupo.</summary>
     Task CancelarPendienteAsync(
