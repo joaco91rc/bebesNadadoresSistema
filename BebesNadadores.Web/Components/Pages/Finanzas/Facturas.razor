@@ -7,7 +7,7 @@
     <header class="fiscal-header">
         <div><small>FINANZAS · DISTRIBUCIÓN FISCAL</small>
             <h1>Facturas fiscales</h1>
-            <p>Importá los comprobantes emitidos en ARCA y enviá el PDF original a cada familia.</p>
+            <p>Importá las facturas emitidas en ARCA y enviá en un solo correo el PDF fiscal y los comprobantes de los pagos conciliados.</p>
         </div>
         <div class="fiscal-toolbar"><a href="/datos-facturacion">Datos de facturación</a>
             <AuthorizeView Policy="@PoliticasSistema.SoloAdministrador">
@@ -16,7 +16,7 @@
         </div>
     </header>
     <div class="fiscal-banner">
-        <MudIcon Icon="@Icons.Material.Filled.Info" /> @(enviosHabilitados ? "Envíos habilitados. Las facturas contrastadas con el listado y asociadas sin ambigüedad ingresan automáticamente a la cola." : "Envíos deshabilitados en Comunicaciones o bloqueados desde el servidor. Podés importar y revisar sin enviar correos.")
+        <MudIcon Icon="@Icons.Material.Filled.Info" /> @(enviosHabilitados ? "Envíos habilitados. Las facturas contrastadas con el listado y conciliadas con pagos sin ambigüedad ingresan automáticamente a la cola para un único correo con todos los PDF." : "Envíos deshabilitados en Comunicaciones o bloqueados desde el servidor. Podés importar y revisar sin enviar correos.")
     </div>
     <div class="fiscal-import">
         <section class="fiscal-import-section">

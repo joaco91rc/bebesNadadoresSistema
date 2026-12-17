@@ -17,8 +17,7 @@
 <div class="rv-page">
 <header class="rv-head"><div><span>INSCRIPCIONES · PRÓXIMO CICLO</span>
     <h1>Reserva de vacantes</h1>
-    <p>Apartá el lugar para el próximo ciclo. Podés cobrar los $40.000 ahora
-       o guardar la reserva y registrar el pago más adelante.</p></div>
+    <p>Renovaciones: reserva de $40.000. Ingresos nuevos: primera cuota adelantada, con importe editable. Podés cobrar ahora o guardar el lugar.</p></div>
     <div class="rv-head-actions">
         <button type="button" class="rv-btn ghost" disabled="@(_guardando || _cargando)" @onclick="CargarAsync"><MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" /> Actualizar</button>
         <button type="button" class="rv-btn primary" disabled="@(_guardando || _cargando)" @onclick="AbrirNuevaReserva"><MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" /> Nueva reserva</button>
@@ -46,7 +45,7 @@
         {
             <article class="rv-pending-row" @key="reserva.Id">
                 <div><strong>@reserva.Bebe</strong>
-                    <small>Ciclo @reserva.Anio · @reserva.Turno</small>
+                    <small>Ciclo @reserva.Anio · @reserva.Turno · @(reserva.EsIngresoNuevo ? "Ingreso nuevo" : "Renovación")</small>
                     <small>Guardado el @reserva.FechaReservaUtc.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy")</small>
                     <span class="rv-state unpaid">Falta cobrar @reserva.Importe.ToString("C", System.Globalization.CultureInfo.GetCultureInfo("es-AR"))</span>
                 </div>
@@ -82,7 +81,25 @@
                                 </select>
                             </label>
                         }
-                        <p class="rv-note">Se cobrará exactamente @reserva.Importe.ToString("C", System.Globalization.CultureInfo.GetCultureInfo("es-AR")) en esta misma reserva.</p>
+                        @if (reserva.EsIngresoNuevo)
+                        {
+                            <label for="rv-cobro-tipo">Qué va a pagar</label>
+                            <select id="rv-cobro-tipo" @bind="_tipoCobroPendiente" disabled="@_guardando">
+                                <option value="completa">Primera cuota completa · @MonedaReserva(ImportesReservaVacante.IngresoNuevo)</option>
+                                <option value="otro">Otro importe</option>
+                            </select>
+                            @if (_tipoCobroPendiente == "otro")
+                            {
+                                <label for="rv-cobro-importe">Importe a cobrar ($)</label>
+                                <input id="rv-cobro-importe" type="number" min="0.01" step="0.01" @bind="_importeCobroNuevo" disabled="@_guardando" />
+                            }
+                            <div class="rv-total">Total a cobrar <strong>@MonedaReserva(ImporteCobroPendienteActual)</strong></div>
+                            <p class="rv-note">Importe previsto al reservar: @MonedaReserva(reserva.Importe). El cobro se aplicará a la primera cuota del ciclo; no a diciembre.</p>
+                        }
+                        else
+                        {
+                            <p class="rv-note">Se cobrará exactamente @reserva.Importe.ToString("C", System.Globalization.CultureInfo.GetCultureInfo("es-AR")) en esta misma reserva.</p>
+                        }
                         <div class="rv-inline-actions">
                             <button type="button" class="rv-btn primary" disabled="@_guardando"
                                 @onclick="() => CobrarPendienteAsync(reserva.Id)">Confirmar cobro</button>
@@ -135,7 +152,7 @@
                     <span class="rv-state associated">Pagada</span>
                 }
             </div>
-                <small>Ciclo @reserva.Anio · @reserva.Turno</small>
+                <small>Ciclo @reserva.Anio · @reserva.Turno · @(reserva.EsIngresoNuevo ? "Ingreso nuevo" : "Renovación")</small>
                 <small>@reserva.FechaReservaUtc.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy") · @reserva.Estado</small>
                 @if (reserva.FechaPagoUtc.HasValue) { <small>Cobrado el @reserva.FechaPagoUtc.Value.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy")</small> }
                 @if (reserva.Estado != EstadoReservaVacanteCiclo.Cancelada)
@@ -414,7 +431,7 @@
         </div>
         <div class="rv-modal-field">
             <label>¿Para quién es la reserva?</label>
-            <select @bind="_tipoAlumno" disabled="@_guardando">
+            <select @bind="_tipoAlumno" @bind:after="RestablecerImporteNuevo" disabled="@_guardando">
                 <option value="existente">Bebé ya registrado</option>
                 <option value="nuevo">Bebé nuevo · alta básica</option>
             </select>
@@ -487,6 +504,23 @@
             <option value="pagar">Paga ahora · Registrar reserva y cobro</option>
             <option value="pendiente">Paga después · Guardar el lugar</option>
         </select></div>
+        @if (EsIngresoNuevoReserva)
+        {
+            <div class="rv-modal-field rv-ingreso-cobro">
+                <span class="rv-kicker">INGRESO NUEVO · PRIMERA CUOTA</span>
+                <label for="rv-tipo-cobro">¿Qué va a pagar la familia?</label>
+                <select id="rv-tipo-cobro" @bind="_tipoCobroNuevo" disabled="@_guardando">
+                    <option value="completa">Primera cuota completa · @MonedaReserva(ImportesReservaVacante.IngresoNuevo)</option>
+                    <option value="otro">Otro importe · editable</option>
+                </select>
+                @if (_tipoCobroNuevo == "otro")
+                {
+                    <label for="rv-importe-nuevo">Importe de primera cuota ($)</label>
+                    <input id="rv-importe-nuevo" type="number" min="0.01" step="0.01" @bind="_importeNuevo" disabled="@_guardando" />
+                }
+                <p class="rv-note">El alumno nuevo no abona la seña de renovación de $40.000. Este importe se aplicará a la primera cuota del ciclo seleccionado.</p>
+            </div>
+        }
         @if (_modoReserva == "pagar")
         {
             <div class="rv-form-grid"><div class="rv-modal-field"><label for="rv-medio">Medio de pago</label>
@@ -504,8 +538,8 @@
                 </select></div>
             }
             </div>
-            <p class="rv-note">Se registrarán $40.000 en Pagos y en Caja/Banco.
-            El anticipo se aplicará únicamente a la primera cuota del ciclo.</p>
+            <p class="rv-note">Se registrará el importe indicado en Pagos y en Caja/Banco.
+            El pago se aplicará únicamente a la primera cuota del ciclo.</p>
         }
         else
         {
@@ -515,7 +549,8 @@
                 ni se emite comprobante. Podrás cobrar desde el listado de pendientes.</p>
             </div>
         }
-        <div class="rv-total">Importe de reserva <strong>$40.000,00</strong></div>
+        <div class="rv-total">@(_modoReserva == "pagar" ? (EsIngresoNuevoReserva ? "Total a cobrar · Primera cuota" : "Total a cobrar · Reserva") : "Importe previsto · Sin cobrar")
+            <strong>@MonedaReserva(ImporteReservaActual)</strong></div>
         <div class="rv-modal-actions">
             <button type="button" class="rv-btn ghost" disabled="@_guardando" @onclick="CerrarNuevaReserva">Cancelar</button>
             <button type="button" class="rv-btn primary" disabled="@(_guardando || _cargandoDisponibilidad)" @onclick="RegistrarAsync">
@@ -798,6 +833,10 @@
 .rv-page .rv-modal-field { min-width:0; }
 .rv-page .rv-modal-body .rv-alumno-autocomplete { margin:13px 0 0; align-self:center; }
 .rv-page .rv-modal-field .rv-note { margin-bottom:0; }
+.rv-page .rv-ingreso-cobro { margin:12px 0; padding:14px 16px; border:1px solid var(--rv-accent); border-radius:12px; background:var(--rv-tint); }
+.rv-page .rv-ingreso-cobro > label { margin-top:8px; }
+.rv-page .rv-ingreso-cobro > input { width:100%; min-width:0; }
+.rv-page .rv-pending-editor .rv-total { margin:8px 0; }
 .rv-page .rv-modal-body .rv-payment-mode { margin-bottom:4px; }
 .rv-page .rv-modal-body .rv-total { margin:12px 0 4px; }
 .rv-page .rv-modal-actions { display:flex; flex-wrap:wrap; gap:9px; justify-content:flex-end; padding-top:10px; }
@@ -825,7 +864,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     private int PaginaActual => Math.Clamp(_paginaReserva, 0, TotalPaginas - 1);
 
     private sealed record CicloItem(Guid Id,int Anio,DateOnly Desde,EstadoCicloLectivo Estado);
-    private sealed record BebeItem(Guid Id,string Nombre);
+    private sealed record BebeItem(Guid Id,string Nombre,DateOnly? PrimeraInscripcion);
     private sealed record TurnoItem(Guid Id,Guid CicloId,Guid NivelId,string Nombre,DiaSemana Dia,TimeOnly Hora,int Cupo);
     private sealed record CuentaItem(Guid Id,string Nombre);
     private List<CicloItem> _ciclos=[];
@@ -836,6 +875,24 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     private bool _confirmarFormalizacion, _confirmarPublicacion;
     private string _tipoAlumno = "existente";
     private bool _nuevoBebe => _tipoAlumno == "nuevo";
+    private string _tipoCobroNuevo = "completa", _tipoCobroPendiente = "completa";
+    private void RestablecerImporteNuevo()
+    {
+        _tipoCobroNuevo = "completa";
+        _importeNuevo = ImportesReservaVacante.IngresoNuevo;
+    }
+    private decimal? _importeNuevo = ImportesReservaVacante.IngresoNuevo;
+    private decimal? _importeCobroNuevo = ImportesReservaVacante.IngresoNuevo;
+    private decimal ImporteCobroPendienteActual => _tipoCobroPendiente == "completa"
+        ? ImportesReservaVacante.IngresoNuevo : (_importeCobroNuevo ?? 0m);
+    private static string MonedaReserva(decimal importe) => importe.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("es-AR"));
+    private bool EsIngresoNuevoReserva => _nuevoBebe ||
+        (Guid.TryParse(_bebeId, out var id) && _bebes.FirstOrDefault(x => x.Id == id) is { } bebe &&
+            _ciclos.FirstOrDefault(x => x.Id.ToString() == _cicloId) is { } ciclo &&
+            (!bebe.PrimeraInscripcion.HasValue || bebe.PrimeraInscripcion.Value >= ciclo.Desde));
+    private decimal ImporteReservaActual => EsIngresoNuevoReserva
+        ? (_tipoCobroNuevo == "completa" ? ImportesReservaVacante.IngresoNuevo : (_importeNuevo ?? 0m))
+        : ImportesReservaVacante.Renovacion;
     private string _nuevoNombre = "", _nuevoApellido = "", _nuevoDni = "";
     private DateOnly? _nuevoNacimiento;
     private Sexo _nuevoSexo = Sexo.NoInformado;
@@ -861,7 +918,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     private Guid? BebeSeleccionadoId
     {
         get => Guid.TryParse(_bebeId, out var id) ? id : null;
-        set => _bebeId = value?.ToString() ?? "";
+        set { _bebeId = value?.ToString() ?? ""; RestablecerImporteNuevo(); }
     }
     private MedioPago _medioPago=MedioPago.Transferencia;
     [CascadingParameter] private ControlCajaObligatoria? ControlCaja { get; set; }
@@ -888,7 +945,9 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
                 _cicloFormalizacionId = _ciclos.FirstOrDefault()?.Id.ToString() ?? "";
             _bebes=await db.Bebes.AsNoTracking().Where(x=>x.Estado==EstadoBebe.Activo)
                 .OrderBy(x=>x.Apellido).ThenBy(x=>x.Nombre)
-                .Select(x=>new BebeItem(x.Id,x.Nombre+" "+x.Apellido+(x.Dni != null ? " · DNI "+x.Dni : ""))).ToListAsync();
+                .Select(x=>new BebeItem(x.Id,x.Nombre+" "+x.Apellido+(x.Dni != null ? " · DNI "+x.Dni : ""),
+                    x.Inscripciones.Where(i => i.Estado != EstadoInscripcion.Cancelada)
+                        .Select(i => (DateOnly?)i.FechaInicio).Min())).ToListAsync();
             var ciclosIds=_ciclosAsociar.Select(x=>x.Id).ToList();
             _turnos=await db.Turnos.AsNoTracking()
                 .Where(x=>x.CicloLectivoId.HasValue && ciclosIds.Contains(x.CicloLectivoId.Value)
@@ -939,6 +998,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         _bebeId = ""; _nivelReservaId = ""; _turnoId = ""; _cuentaId = "";
         _modoReserva = "pagar"; _medioPago = MedioPago.Transferencia; _error = null;
         _tipoAlumno = "existente";
+        RestablecerImporteNuevo();
         _nuevoNombre = _nuevoApellido = _nuevoDni = "";
         _nuevoNacimiento = null; _nuevoSexo = Sexo.NoInformado;
         _responsableNombre = _responsableApellido = _responsableDni = _responsableTelefono = _responsableEmail = "";
@@ -975,6 +1035,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     private async Task CambiarCicloReservaAsync(ChangeEventArgs args)
     {
         _cicloId = args.Value?.ToString() ?? "";
+        RestablecerImporteNuevo();
         _nivelReservaId = "";
         _turnoId = "";
         _filtroNivelId = "";
@@ -1030,15 +1091,16 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
             if(!Guid.TryParse(auth.User.FindFirstValue(ClaimTypes.NameIdentifier),out var usuario))
                 throw new InvalidOperationException("No se identificó el usuario que registra el cobro.");
             var cuenta=Guid.TryParse(_cuentaId,out var cuentaId)?cuentaId:(Guid?)null;
+            decimal? importeNuevo = EsIngresoNuevoReserva ? ImportesReservaVacante.Validar(ImporteReservaActual) : null;
             if (_modoReserva == "pagar" && _medioPago == MedioPago.Efectivo)
             {
                 if (ControlCaja is null) throw new InvalidOperationException("No se pudo iniciar el control de caja.");
                 if (!await ControlCaja.VerificarCobroAsync()) return;
             }
             await ReservaService.RegistrarAsync(new RegistrarReservaVacanteDto(
-                bebe,ciclo,turno,_medioPago,cuenta,usuario,_modoReserva == "pagar",nuevo));
+                bebe,ciclo,turno,_medioPago,cuenta,usuario,_modoReserva == "pagar",nuevo,importeNuevo));
             _mensaje = _modoReserva == "pagar"
-                ? "Reserva de vacante y anticipo registrados correctamente."
+                ? "Lugar y pago registrados correctamente."
                 : "Lugar guardado correctamente. El pago quedó pendiente y el cupo está ocupado.";
             _bebeId="";_turnoId="";_cuentaId="";
             if (_nuevoBebe) _mensaje += " Ficha básica creada sin inscripción actual.";
@@ -1056,6 +1118,8 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         _cancelandoReservaId = null;
         _medioPagoCobro = MedioPago.Transferencia;
         _cuentaCobroId = "";
+        _importeCobroNuevo = _reservas.FirstOrDefault(x => x.Id == reservaId)?.Importe ?? ImportesReservaVacante.IngresoNuevo;
+        _tipoCobroPendiente = _importeCobroNuevo == ImportesReservaVacante.IngresoNuevo ? "completa" : "otro";
         _error = null;
     }
 
@@ -1081,12 +1145,15 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         {
             var usuarioId = await ObtenerUsuarioAsync();
             Guid? cuentaId = Guid.TryParse(_cuentaCobroId, out var cuenta) ? cuenta : null;
+            var reserva = _reservas.FirstOrDefault(x => x.Id == reservaId)
+                ?? throw new InvalidOperationException("No se encontró la reserva.");
+            decimal? importeNuevo = reserva.EsIngresoNuevo ? ImportesReservaVacante.Validar(ImporteCobroPendienteActual) : null;
             if (_medioPagoCobro == MedioPago.Efectivo)
             {
                 if (ControlCaja is null) throw new InvalidOperationException("No se pudo iniciar el control de caja.");
                 if (!await ControlCaja.VerificarCobroAsync()) return;
             }
-            await ReservaService.CobrarPendienteAsync(reservaId, _medioPagoCobro, cuentaId, usuarioId);
+            await ReservaService.CobrarPendienteAsync(reservaId, _medioPagoCobro, cuentaId, usuarioId, importeNuevoIngreso: importeNuevo);
             CerrarAcciones();
             await CargarAsync();
             _mensaje = "Anticipo cobrado correctamente. El alumno conserva su lugar y ya tiene comprobante.";

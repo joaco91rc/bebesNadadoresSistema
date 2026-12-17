@@ -45,7 +45,12 @@ public sealed class ComprobantePagoService(
             .OrderBy(g => g.Key)
             .Select(g => new { Periodo = g.Key, Importe = g.Sum(x => x.Importe) })
             .ToArray();
-        var concepto = esReserva ? "Reserva de vacante"
+        var esIngresoNuevo = esReserva && pago.Observaciones?.Contains("(nuevo ingreso)", StringComparison.OrdinalIgnoreCase) == true;
+        var inicioCiclo = esReserva ? await db.ReservasVacantesCiclo.AsNoTracking()
+            .Where(r => r.PagoId == pagoId).Select(r => (DateOnly?)r.CicloLectivo.FechaInicio).FirstOrDefaultAsync(ct) : null;
+        var periodoDestino = inicioCiclo?.ToString("MMMM yyyy", Cultura);
+        var concepto = esIngresoNuevo ? "Pago adelantado de primera cuota"
+            : esReserva ? "Reserva de vacante"
             : cuotasAbonadas.Length > 0 ? "Pago de cuotas" : "Pago recibido";
         var importeSinImputar = pago.Importe - cuotasAbonadas.Sum(x => x.Importe);
         var logoRuta = Path.Combine(
@@ -147,7 +152,7 @@ public sealed class ComprobantePagoService(
                     else
                     {
                         column.Item().Background("#103C58").Padding(8).Text(esReserva
-                            ? "Anticipo de reserva de vacante (sin cuota imputada)."
+                            ? $"{(esIngresoNuevo ? "Pago adelantado de primera cuota" : "Anticipo de reserva de vacante")}{(periodoDestino is null ? "" : $" · {periodoDestino}")}. Pendiente de imputación a la cuota."
                             : "Sin cuota imputada al momento de emitir este comprobante.")
                             .FontSize(10).FontColor("#DBF5FF");
                     }

@@ -3,6 +3,7 @@ using System.Net.Mail;
 using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 using BebesNadadores.Infrastructure.Persistence;
+using BebesNadadores.Web.Services.Comprobantes;
 using Microsoft.EntityFrameworkCore;
 using UglyToad.PdfPig;
 using ClosedXML.Excel;
@@ -77,8 +78,11 @@ public sealed class FacturaCuentaFiscal
     public string Comprobante => $"{Tipo:000} {Punto:00000}-{Numero:00000000}";
 }
 
-public sealed record TrabajoFactura(Guid Id,string Destinatario,string Asunto,string Archivo,string PdfBase64);
-public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,IConfiguration config,ConfiguracionFiscalService configuracionFiscal)
+public sealed record AdjuntoComprobanteFactura(string Archivo, string PdfBase64);
+public sealed record TrabajoFactura(Guid Id,string Destinatario,string Asunto,string Archivo,string PdfBase64,
+    string Comprobante, string FechaEmision, string ImporteTexto, List<AdjuntoComprobanteFactura> ComprobantesPago);
+public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,IConfiguration config,ConfiguracionFiscalService configuracionFiscal,
+    ComprobantePagoService comprobantesPago, ILogger<FacturasService> logger)
 {
     private static readonly CultureInfo Ar = CultureInfo.GetCultureInfo("es-AR");
     public bool Habilitado => config.GetValue("Automatizaciones:Habilitadas",false) && config.GetValue("Facturas:HabilitarEnvios",false);
@@ -744,15 +748,59 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             UPDATE "FacturasFiscales" SET "Estado"='EnProceso' WHERE "Id"=(SELECT "Id" FROM "FacturasFiscales" WHERE "Estado"='EnCola' AND EXISTS (SELECT 1 FROM "ConfiguracionComunicaciones" WHERE "Tipo"='facturas' AND "Habilitada") ORDER BY "Fecha","Numero" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "Id" AS "Value"
             """).ToListAsync();
         if(ids.Count==0)return null;
-        var id=ids[0]; var f=await LeerFacturaAsync(db,id);
-        if(f==null || !await DestinoVigenteAsync(db,f))
+        var id=ids[0];
+        try
         {
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='Pendiente' WHERE \"Id\"={id} AND \"Estado\"='EnProceso'");
+            var f=await LeerFacturaAsync(db,id);
+            if(f==null || !await DestinoVigenteAsync(db,f))
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='Pendiente' WHERE \"Id\"={id} AND \"Estado\"='EnProceso'");
+                return null;
+            }
+            var pdf=await PdfAsync(id);
+            if(pdf==null || pdf.Length==0) throw new InvalidOperationException("Factura sin PDF.");
+            var pagos=await db.Database.SqlQuery<Guid>($"""
+                SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos" WHERE "FacturaId"={id} ORDER BY "PagoId"
+                """).ToListAsync();
+            if(pagos.Count==0) throw new InvalidOperationException("Factura sin pagos conciliados.");
+            var adjuntos=new List<AdjuntoComprobanteFactura>();
+            foreach(var pagoId in pagos)
+            {
+                var recibo=await comprobantesPago.GenerarAsync(pagoId);
+                if(recibo is null || recibo.Value.Contenido.Length==0)
+                    throw new InvalidOperationException("No se pudo generar un comprobante de pago vigente.");
+                // Nombres únicos, incluso si varios recibos corresponden al mismo bebé y período.
+                var nombre=$"Comprobante_pago_{adjuntos.Count+1:00}.pdf";
+                adjuntos.Add(new(nombre,Convert.ToBase64String(recibo.Value.Contenido)));
+            }
+            // Verificar nuevamente los vínculos y el destinatario tras generar los PDF.
+            var vigente=await LeerFacturaAsync(db,id);
+            var pagosActuales=await db.Database.SqlQuery<Guid>($"""
+                SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos" WHERE "FacturaId"={id} ORDER BY "PagoId"
+                """).ToListAsync();
+            if(vigente==null || vigente.Estado!="EnProceso" || !pagos.SequenceEqual(pagosActuales)
+                || !await DestinoVigenteAsync(db,vigente))
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='Pendiente' WHERE \"Id\"={id} AND \"Estado\"='EnProceso'");
+                return null;
+            }
+            if(!await EnviosHabilitadosAsync(db))
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='EnCola' WHERE \"Id\"={id} AND \"Estado\"='EnProceso'");
+                return null;
+            }
+            if(await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Destinatario\"={vigente.Destinatario},\"ResponsableNombre\"={vigente.ResponsableNombre} WHERE \"Id\"={id} AND \"Estado\"='EnProceso'")!=1)return null;
+            return new(id,vigente.Destinatario!, $"Bebés Nadadores | Factura {vigente.Comprobante} y comprobante de pago",
+                $"Factura_{vigente.Punto:00000}_{vigente.Numero:00000000}.pdf",Convert.ToBase64String(pdf),
+                vigente.Comprobante,vigente.Fecha.ToString("dd/MM/yyyy",Ar),vigente.Importe.ToString("C2",Ar),adjuntos);
+        }
+        catch(Exception ex)
+        {
+            // Todavía no se entregó el mensaje a n8n: ningún correo fue enviado desde esta preparación.
+            logger.LogWarning("No se pudo preparar la documentación fiscal {FacturaId}: {TipoError}",id,ex.GetType().Name);
+            await ResultadoAsync(id,false);
             return null;
         }
-        var pdf=await PdfAsync(id); if(pdf==null){await ResultadoAsync(id,false);return null;}
-        if(await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Destinatario\"={f.Destinatario},\"ResponsableNombre\"={f.ResponsableNombre} WHERE \"Id\"={id} AND \"Estado\"='EnProceso'")!=1)return null;
-        return new(id,f.Destinatario!, $"Bebés Nadadores - Factura {f.Comprobante}", $"Factura_{f.Punto:00000}_{f.Numero:00000000}.pdf",Convert.ToBase64String(pdf));
     }
     public async Task ResultadoAsync(Guid id,bool enviado)
     {

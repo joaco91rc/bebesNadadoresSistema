@@ -49,12 +49,17 @@ public sealed class ComunicacionesService(
     }
     public async Task CambiarAsync(string tipo, bool habilitada, CancellationToken ct = default)
     {
-        if (!Tipos.Contains(tipo)) throw new ArgumentException("Tipo inválido.");
+        if (!Tipos.Contains(tipo) && tipo != "facturas") throw new ArgumentException("Tipo inválido.");
         await using var db = await factory.CreateDbContextAsync(ct);
+        // Los recibos se adjuntan a la factura; no emitir otro correo al cobrar.
+        if (tipo == "pagos" && habilitada && await db.Database.SqlQueryRaw<bool>("""
+            SELECT EXISTS(SELECT 1 FROM "ConfiguracionComunicaciones" WHERE "Tipo"='facturas' AND "Habilitada") AS "Value"
+            """).SingleAsync(ct))
+            throw new InvalidOperationException("Los comprobantes de pago ya se envían con las facturas fiscales.");
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE "ConfiguracionComunicaciones" SET "Habilitada"={habilitada},
-            "DesdeUtc"=CASE WHEN {habilitada} AND NOT "Habilitada" THEN CURRENT_TIMESTAMP ELSE "DesdeUtc" END
-            WHERE "Tipo"={tipo}
+            UPDATE "ConfiguracionComunicaciones" SET "Habilitada"=CASE WHEN "Tipo"={tipo} THEN {habilitada} ELSE FALSE END,
+            "DesdeUtc"=CASE WHEN "Tipo"={tipo} AND {habilitada} AND NOT "Habilitada" THEN CURRENT_TIMESTAMP ELSE "DesdeUtc" END
+            WHERE "Tipo"={tipo} OR ({tipo}='facturas' AND {habilitada} AND "Tipo"='pagos')
             """, ct);
     }
     public async Task<List<RegistroComunicacion>> HistorialAsync(CancellationToken ct = default)
@@ -78,6 +83,9 @@ public sealed class ComunicacionesService(
         await using var db = await factory.CreateDbContextAsync(ct);
         var regla = await db.Database.SqlQuery<ConfigComunicacion>($"SELECT * FROM \"ConfiguracionComunicaciones\" WHERE \"Tipo\"={tipo}").SingleOrDefaultAsync(ct);
         if (regla is null || !regla.Habilitada) return null;
+        if (tipo == "pagos" && await db.Database.SqlQueryRaw<bool>("""
+            SELECT EXISTS(SELECT 1 FROM "ConfiguracionComunicaciones" WHERE "Tipo"='facturas' AND "Habilitada") AS "Value"
+            """).SingleAsync(ct)) return null;
         var ahora = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-3));
         var hoy = DateOnly.FromDateTime(ahora.DateTime);
         var desde = regla.DesdeUtc;
@@ -148,6 +156,7 @@ public sealed class ComunicacionesService(
                 INSERT INTO "NotificacionesAutomaticas" ("Id","Tipo","Clave","BebeId","Destinatario","Estado")
                 SELECT {id},{tipo},{c.Clave},{c.BebeId},{email},'EnProceso'
                 WHERE EXISTS (SELECT 1 FROM "ConfiguracionComunicaciones" WHERE "Tipo"={tipo} AND "Habilitada" AND "DesdeUtc"={desde})
+                AND ({tipo}<>'pagos' OR NOT EXISTS (SELECT 1 FROM "ConfiguracionComunicaciones" WHERE "Tipo"='facturas' AND "Habilitada"))
                 ON CONFLICT ("Tipo","Clave") DO NOTHING
                 """, ct);
             if (n == 1) return new(id, email, c.Asunto, c.Cumple ? NombreParaSaludo.Obtener(contacto.Nombre) : contacto.Nombre, c.Mensaje, enlace, c.PagoId.HasValue ? "Descargar comprobante" : c.Cumple ? "Ver mi saludo" : null);

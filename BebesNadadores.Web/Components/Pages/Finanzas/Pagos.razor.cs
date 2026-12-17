@@ -490,6 +490,8 @@ private IReadOnlyList<MovimientoCuentaViewModel>
 
         var esReservaVacante = pago.Observaciones?.StartsWith(
             "Reserva vacante ciclo", StringComparison.OrdinalIgnoreCase) == true;
+        var esIngresoNuevo = esReservaVacante && pago.Observaciones?.Contains(
+            "(nuevo ingreso)", StringComparison.OrdinalIgnoreCase) == true;
 
 
         movimientos.Add(
@@ -510,7 +512,7 @@ private IReadOnlyList<MovimientoCuentaViewModel>
                     "Pago",
 
                 Concepto = esReservaVacante
-                    ? "Reserva de vacante" + (pago.Anulado ? " (anulada)" : "")
+                    ? (esIngresoNuevo ? "Pago adelantado primera cuota" : "Reserva de vacante") + (pago.Anulado ? " (anulado)" : "")
                     : $"Pago - " + $"{ObtenerMedioPagoTexto(pago.MedioPago)}" +
                       (pago.Anulado ? " (anulado)" : ""),
 

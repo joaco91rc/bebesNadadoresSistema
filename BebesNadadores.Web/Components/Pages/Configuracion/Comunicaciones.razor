@@ -7,7 +7,7 @@
 <div class="comunicaciones">
     <a class="comm-back" href="/configuracion"><MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small"/> Volver a Configuración</a>
     <header class="comm-header"><div><span class="comm-kicker">ADMINISTRACIÓN · AUTOMATIZACIONES</span><h1>Comunicaciones automáticas</h1><p>Organizá los correos que se envían a las familias a través de n8n.</p></div><button class="comm-refresh" disabled="@_ocupado" @onclick="Cargar"><MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small"/> Actualizar</button></header>
-    <div class="comm-provider"><div class="comm-icon"><MudIcon Icon="@Icons.Material.Filled.Email"/></div><div><small>REMITENTE INSTITUCIONAL</small><strong>administracion@bebesnadadores.com</strong><span>Zoho Mail · n8n · Royal Tech</span></div><span class="comm-pill @(Servicio.HabilitadaGlobal ? "on" : "off")">@(Servicio.HabilitadaGlobal ? "Envíos habilitados" : "Envíos bloqueados")</span></div>
+    <div class="comm-provider"><div class="comm-icon"><MudIcon Icon="@Icons.Material.Filled.Email"/></div><div><small>REMITENTE INSTITUCIONAL</small><strong>administracion@bebesnadadores.com</strong><span>Zoho CPaaS · n8n · Royal Tech</span></div><span class="comm-pill @(Servicio.HabilitadaGlobal ? "on" : "off")">@(Servicio.HabilitadaGlobal ? "Envíos habilitados" : "Envíos bloqueados")</span></div>
     @if (!Servicio.HabilitadaGlobal) { <div class="aviso"><MudIcon Icon="@Icons.Material.Filled.Info" Size="Size.Small"/> Envíos bloqueados desde el servidor. Activar una regla no enviará mensajes mientras persista este bloqueo.</div> }
     @if (!Facturas.Habilitado) { <div class="aviso"><MudIcon Icon="@Icons.Material.Filled.Info" Size="Size.Small"/> Los envíos fiscales también requieren los permisos generales del servidor (Automatizaciones y Facturas). La regla Facturas fiscales no elimina ese bloqueo.</div> }
     @if (_error != null) { <div class="aviso">@_error</div> }
@@ -47,9 +47,10 @@
     {
         _ocupado = true;
         try { await Servicio.CambiarAsync(regla.Tipo, !regla.Habilitada); await Cargar(); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
         catch { _error = "No se pudo guardar la configuración."; }
         finally { _ocupado = false; }
     }
-    private static string Nombre(string tipo) => tipo switch { "ausencias" => "Ausentes sin aviso", "pagos" => "Comprobantes de pago", "morosos" => "Cuotas impagas", "cumpleanos" => "Cumpleaños", "recuperos" => "Recuperos disponibles", "facturas" => "Facturas fiscales", _ => tipo };
-    private static string Detalle(string tipo) => tipo switch { "ausencias" => "Después de finalizar la clase", "pagos" => "Pagos nuevos desde la activación", "morosos" => "Desde el día posterior al vencimiento configurado, una vez por mes", "cumpleanos" => "Desde las 09:00 del día del cumpleaños", "recuperos" => "Un aviso por semana, desde las 10:00", "facturas" => "Comprobantes contrastados y asociados al importar. El historial fiscal se consulta en Facturas fiscales.", _ => "" };
+    private static string Nombre(string tipo) => tipo switch { "ausencias" => "Ausentes sin aviso", "pagos" => "Comprobantes de pago", "morosos" => "Cuotas impagas", "cumpleanos" => "Cumpleaños", "recuperos" => "Recuperos disponibles", "facturas" => "Facturas y comprobantes de pago", _ => tipo };
+    private static string Detalle(string tipo) => tipo switch { "ausencias" => "Después de finalizar la clase", "pagos" => "Envío separado opcional. Se desactiva al habilitar facturas fiscales.", "morosos" => "Desde el día posterior al vencimiento configurado, una vez por mes", "cumpleanos" => "Desde las 09:00 del día del cumpleaños", "recuperos" => "Un aviso por semana, desde las 10:00", "facturas" => "Un solo correo con factura fiscal y comprobantes de los pagos conciliados. Desactiva el envío separado de pagos.", _ => "" };
 }
