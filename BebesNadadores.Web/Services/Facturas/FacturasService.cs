@@ -63,7 +63,7 @@ public sealed record ContactoFiscal(Guid Id,string Nombre,string Documento,strin
 // En ARCA el emisor puede figurar solamente en el encabezado del libro.
 public sealed record FilaArca(DateOnly Fecha,string Emisor,string Receptor,string Numero,decimal Importe,
     int Tipo=0,int Punto=0,string Cae="");
-public sealed record VistaPreviaArca(string Comprobante,string Receptor,decimal Importe,string Alumnos,string Situacion);
+public sealed record VistaPreviaArca(string Comprobante,string Emisor,string Receptor,decimal Importe,string Alumnos,string Situacion);
 public sealed class FacturaCuentaFiscal
 {
     public Guid FacturaId {get;set;}
@@ -153,7 +153,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             using var libro=new XLWorkbook(new MemoryStream(bytes));
             var hoja=libro.Worksheet(1);
             var ult= Math.Min(100,hoja.LastColumnUsed()?.ColumnNumber()??1);
-            foreach(var r in hoja.RowsUsed().Take(10001))
+            foreach(var r in hoja.RowsUsed().Take(10002))
                 filas.Add(r.Cells(1,ult).Select(c=>c.TryGetValue<DateTime>(out var d)&&c.DataType==XLDataType.DateTime
                     ?d.ToString("dd/MM/yyyy",Ar):c.GetFormattedString(Ar)).ToArray());
         }
@@ -163,13 +163,14 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             var cab=contenido.Split('\n')[0];
             using var parser=new TextFieldParser(new StringReader(contenido));
             parser.SetDelimiters(cab.Contains(';')?";":","); parser.HasFieldsEnclosedInQuotes=true;
-            while(!parser.EndOfData && filas.Count<10001)filas.Add(parser.ReadFields()??[]);
+            while(!parser.EndOfData && filas.Count<10002)filas.Add(parser.ReadFields()??[]);
         }
         else throw new InvalidDataException("Seleccioná un Excel .xlsx o CSV de ARCA.");
-        // El XLSX oficial incluye "Mis Comprobantes Emitidos - CUIT XXXXXXXXXXX" en A1.
+        if(filas.Count>10001)throw new InvalidDataException("El listado supera el límite de 10.000 filas más encabezado; dividilo en archivos menores.");
+        // Identidad del lote: el nombre descargado de ARCA y el título interior
+        // deben coincidir cuando ambos existen. No inferir el emisor del receptor.
         var titulo=string.Join(" ",filas.Take(3).SelectMany(x=>x.Take(2)));
-        var emisorTitulo=Regex.Match(titulo,@"(?:CUIT|CUIL)\s*[:\-]?\s*(\d{11})",RegexOptions.IgnoreCase);
-        var emisorPredeterminado=emisorTitulo.Success?emisorTitulo.Groups[1].Value:"";
+        var emisorPredeterminado=IdentificacionEmisorArca.Resolver(nombre,titulo);
         for(int h=0;h<Math.Min(15,filas.Count);h++)
         {
             var cols=filas[h].Select(Normal).ToArray();
@@ -202,19 +203,25 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
                     if(!m.Success || !int.TryParse(m.Groups[1].Value,out tipoValor))throw new InvalidDataException("Tipo de comprobante incorrecto.");
                 }
                 var emisorValor=emisor>=0?Digitos(r[emisor]):emisorPredeterminado;
-                if(emisorValor.Length!=11)throw new InvalidDataException("Falta el CUIT del emisor del listado.");
+                if(!ConfiguracionFiscalService.CuitValido(emisorValor))throw new InvalidDataException("Falta un CUIT emisor válido en el listado.");
+                if(emisorPredeterminado.Length>0 && emisorValor!=emisorPredeterminado)
+                    throw new InvalidDataException("El CUIT emisor de una fila no coincide con el nombre o título del listado.");
                 result.Add(new(DateOnly.Parse(r[fecha],Ar),emisorValor,doc,numeroValor.ToString(),
                     Importe(r[importe]),tipoValor,puntoValor,cae>=0?Digitos(r[cae]):""));
             }
             return result;
         }
-        throw new InvalidDataException("No se reconoció el listado ARCA: requiere Fecha, documento receptor, número e importe total, y CUIT emisor en columna o título.");
+        throw new InvalidDataException("No se reconoció el listado ARCA: requiere Fecha, documento receptor, número e importe total, y CUIT emisor en el nombre del archivo, título o columna.");
     }
 
     // Vista previa de solo lectura: el Excel no reemplaza los PDF fiscales ni crea pagos.
     public async Task<List<VistaPreviaArca>> PrevisualizarListadoAsync(List<FilaArca> listado)
     {
         await using var db=await factory.CreateDbContextAsync();
+        var ajustes=await configuracionFiscal.ObtenerAsync(db);
+        var noAutorizados=listado.Select(x=>x.Emisor).Distinct().Where(c=>!ConfiguracionFiscalService.EmisorAutorizado(ajustes,c)).ToArray();
+        if(noAutorizados.Length>0)
+            throw new InvalidDataException("CUIT emisores no autorizados: "+string.Join(", ",noAutorizados)+". Agregalos en Configuración > Facturación fiscal.");
         var documentos=listado.Select(x=>x.Receptor).Distinct().ToArray();
         var identidades=await db.Database.SqlQuery<IdentidadBebeFiscal>($"SELECT * FROM \"BebesIdentidadesFiscalesVigentes\" WHERE \"Documento\"=ANY({documentos})").ToListAsync();
         var byDoc=identidades.ToLookup(x=>x.Documento);
@@ -229,7 +236,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
                 1=>"Bebé identificado; falta PDF y conciliación del pago",
                 _=>"Varios bebés: conciliar pagos antes de confirmar"
             };
-            return new VistaPreviaArca($"{x.Tipo:000} {x.Punto:00000}-{x.Numero.PadLeft(8,'0')}",x.Receptor,x.Importe,
+            return new VistaPreviaArca($"{x.Tipo:000} {x.Punto:00000}-{x.Numero.PadLeft(8,'0')}",x.Emisor,x.Receptor,x.Importe,
                 string.Join(", ",candidatos.Select(id=>nombres.GetValueOrDefault(id,"Legajo "+id.ToString("N")[..8]))),estado);
         }).ToList();
     }
@@ -535,9 +542,8 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
     {
         var d=LeerPdf(pdf);
         var ajustes=await configuracionFiscal.ObtenerAsync();
-        var emisorPermitido=ajustes.CuitEmisor;
-        if(!ConfiguracionFiscalService.CuitValido(emisorPermitido))throw new InvalidDataException("Configurá un CUIT emisor válido en Configuración > Facturación fiscal.");
-        if(d.Emisor!=emisorPermitido)throw new InvalidDataException("El CUIT emisor del PDF no coincide con el configurado.");
+        if(!ConfiguracionFiscalService.EmisorAutorizado(ajustes,d.Emisor))
+            throw new InvalidDataException($"El CUIT emisor {d.Emisor} del PDF no está autorizado en Configuración > Facturación fiscal.");
         var contrastada=false;
         if(listado!=null)
         {
@@ -545,7 +551,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
                 (x.Tipo==0 || x.Tipo==d.Tipo) && (x.Punto==0 || x.Punto==d.Punto) &&
                 (x.Cae.Length==0 || x.Cae==d.Cae) &&
                 (long.TryParse(x.Numero,out var n)&&n==d.Numero || Digitos(x.Numero)==$"{d.Punto:00000}{d.Numero:00000000}")).ToList();
-            if(coincidencias.Count!=1)throw new InvalidDataException("El PDF no tiene una coincidencia única en el listado ARCA.");
+            if(coincidencias.Count!=1)throw new InvalidDataException("El PDF no tiene una coincidencia única en los listados ARCA cargados (incluido el CUIT emisor).");
             contrastada=true;
         }
         await using var db=await factory.CreateDbContextAsync();
@@ -791,8 +797,8 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             }
             if(await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Destinatario\"={vigente.Destinatario},\"ResponsableNombre\"={vigente.ResponsableNombre} WHERE \"Id\"={id} AND \"Estado\"='EnProceso'")!=1)return null;
             return new(id,vigente.Destinatario!, $"Bebés Nadadores | Factura {vigente.Comprobante} y comprobante de pago",
-                $"Factura_{vigente.Punto:00000}_{vigente.Numero:00000000}.pdf",Convert.ToBase64String(pdf),
-                vigente.Comprobante,vigente.Fecha.ToString("dd/MM/yyyy",Ar),vigente.Importe.ToString("C2",Ar),adjuntos);
+                $"Factura_{vigente.Emisor}_{vigente.Tipo:000}_{vigente.Punto:00000}_{vigente.Numero:00000000}.pdf",Convert.ToBase64String(pdf),
+                $"{vigente.Comprobante} · CUIT emisor {vigente.Emisor}",vigente.Fecha.ToString("dd/MM/yyyy",Ar),vigente.Importe.ToString("C2",Ar),adjuntos);
         }
         catch(Exception ex)
         {

@@ -11,6 +11,7 @@ namespace BebesNadadores.Web.Services.Facturas;
 public sealed class ConfiguracionFiscalDatos
 {
     public string CuitEmisor { get; set; } = "";
+    public string CuitsEmisoresAdicionales { get; set; } = "";
     public string RazonSocial { get; set; } = "Bebés Nadadores";
     public string CorreoInstitucional { get; set; } = "administracion@bebesnadadores.com";
     public int DiasTolerancia { get; set; }
@@ -24,7 +25,7 @@ public sealed class ConfiguracionFiscalService(IDbContextFactory<AppDbContext> f
     IConfiguration config, IAuthorizationService authorization)
 {
     private const string Columnas = """
-        SELECT "CuitEmisor", "RazonSocial", "CorreoInstitucional", "DiasTolerancia",
+        SELECT "CuitEmisor", "CuitsEmisoresAdicionales", "RazonSocial", "CorreoInstitucional", "DiasTolerancia",
         "AsociacionAutomatica", "ConciliarHermanos", "ModificadoUtc", "ModificadoPor"
         FROM "ConfiguracionFiscal" WHERE "Id"=1
         """;
@@ -38,6 +39,14 @@ public sealed class ConfiguracionFiscalService(IDbContextFactory<AppDbContext> f
         int verificador = (11 - Enumerable.Range(0,10).Sum(i => (cuit[i]-'0')*pesos[i]) % 11) % 11;
         return verificador == cuit[10]-'0';
     }
+
+    public static string[] EmisoresAdicionales(string? valor) =>
+        (valor ?? "").Split(new[] {'\r','\n',',',';'}, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(NormalizarCuit).Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+
+    public static bool EmisorAutorizado(ConfiguracionFiscalDatos datos, string cuit) =>
+        CuitValido(cuit) && (NormalizarCuit(datos.CuitEmisor) == cuit ||
+            EmisoresAdicionales(datos.CuitsEmisoresAdicionales).Contains(cuit, StringComparer.Ordinal));
 
     public async Task<ConfiguracionFiscalDatos> ObtenerAsync()
     {
@@ -62,6 +71,10 @@ public sealed class ConfiguracionFiscalService(IDbContextFactory<AppDbContext> f
         var razon = datos.RazonSocial.Trim();
         var correo = datos.CorreoInstitucional.Trim();
         if (!CuitValido(cuit)) throw new InvalidOperationException("Ingresá un CUIT válido de 11 dígitos, incluido su dígito verificador.");
+        var adicionales = EmisoresAdicionales(datos.CuitsEmisoresAdicionales).Where(x => x != cuit).ToArray();
+        if (adicionales.Length > 99 || adicionales.Any(x => !CuitValido(x)))
+            throw new InvalidOperationException("Ingresá CUIT adicionales válidos, uno por línea (hasta 99). Revisá los dígitos verificadores.");
+        var adicionalesTexto = string.Join("\n", adicionales);
         if (razon.Length is < 1 or > 200) throw new InvalidOperationException("Ingresá una razón social de hasta 200 caracteres.");
         if (correo.Length > 254 || !MailAddress.TryCreate(correo, out var direccion) || !string.Equals(direccion.Address, correo, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Ingresá un correo institucional válido.");
@@ -76,9 +89,9 @@ public sealed class ConfiguracionFiscalService(IDbContextFactory<AppDbContext> f
         if (anterior.ModificadoUtc != datos.ModificadoUtc)
             throw new InvalidOperationException("Otro administrador modificó la configuración. Actualizá la pantalla antes de guardar.");
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO "ConfiguracionFiscal" ("Id","CuitEmisor","RazonSocial","CorreoInstitucional","DiasTolerancia","AsociacionAutomatica","ConciliarHermanos","ModificadoUtc","ModificadoPor")
-            VALUES (1,{cuit},{razon},{correo},{datos.DiasTolerancia},{datos.AsociacionAutomatica},{datos.ConciliarHermanos},clock_timestamp(),{actor})
-            ON CONFLICT ("Id") DO UPDATE SET "CuitEmisor"=EXCLUDED."CuitEmisor", "RazonSocial"=EXCLUDED."RazonSocial",
+            INSERT INTO "ConfiguracionFiscal" ("Id","CuitEmisor","CuitsEmisoresAdicionales","RazonSocial","CorreoInstitucional","DiasTolerancia","AsociacionAutomatica","ConciliarHermanos","ModificadoUtc","ModificadoPor")
+            VALUES (1,{cuit},{adicionalesTexto},{razon},{correo},{datos.DiasTolerancia},{datos.AsociacionAutomatica},{datos.ConciliarHermanos},clock_timestamp(),{actor})
+            ON CONFLICT ("Id") DO UPDATE SET "CuitEmisor"=EXCLUDED."CuitEmisor", "CuitsEmisoresAdicionales"=EXCLUDED."CuitsEmisoresAdicionales", "RazonSocial"=EXCLUDED."RazonSocial",
             "CorreoInstitucional"=EXCLUDED."CorreoInstitucional", "DiasTolerancia"=EXCLUDED."DiasTolerancia",
             "AsociacionAutomatica"=EXCLUDED."AsociacionAutomatica", "ConciliarHermanos"=EXCLUDED."ConciliarHermanos",
             "ModificadoUtc"=EXCLUDED."ModificadoUtc", "ModificadoPor"=EXCLUDED."ModificadoPor"

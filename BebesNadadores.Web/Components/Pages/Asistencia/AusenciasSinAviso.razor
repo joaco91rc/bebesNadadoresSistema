@@ -12,7 +12,7 @@
 
 @if (!ModoFicha) { <PageTitle>Ausencias sin aviso | Bebés Nadadores</PageTitle> }
 
-<div class="aus-page @(ModoFicha ? "aus-in-profile" : "")">
+<div class="aus-page @(ModoFicha ? "aus-in-profile" : "")" inert="@(_historialAlumno is not null)">
     <header class="aus-head">
         <div>
             <span class="aus-eyebrow">SEGUIMIENTO DE ASISTENCIAS</span>
@@ -117,9 +117,9 @@
                     </div>
                     <div class="aus-actions">
                         @if (!ModoFicha)
-        {
-<a href="@($"/asistencia?sesionId={item.SesionId}")" class="aus-button subtle">Ver asistencia</a>
-        }
+                        {
+                            <button type="button" class="aus-button subtle" @onclick="() => _historialAlumno = item">Ver asistencia</button>
+                        }
                         @if (_enviados.Contains(item.AsistenciaId))
                         {
                             <span class="aus-sent" title="Confirmado manualmente por personal del natatorio">✓ Mensaje enviado</span>
@@ -141,7 +141,14 @@
     }
 </div>
 
+@if (_historialAlumno is { } alumno)
+{
+    <HistorialAsistenciaDialog @key="alumno.BebeId" BebeId="alumno.BebeId" Nombre="@alumno.Alumno" OnCerrar="() => _historialAlumno = null" />
+}
+
 @code {
+    private AusenciaItem? _historialAlumno;
+
     [Parameter] public Guid? BebeFichaId { get; set; }
     private bool ModoFicha => BebeFichaId.HasValue;
     public bool OperacionEnCurso => _guardandoEnvio;

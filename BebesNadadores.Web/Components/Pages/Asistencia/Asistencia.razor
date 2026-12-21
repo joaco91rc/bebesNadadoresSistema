@@ -411,6 +411,7 @@
                                 class="mass-present-button"
                                 disabled="@(
                                     _guardandoMasivo
+                                    || _bebeEnFoco.HasValue
                                     ||
                                     _sesion.EstadoSesion ==
                                         EstadoSesionClase.Cancelada
@@ -542,17 +543,24 @@
 
                     <section class="students-toolbar">
 
-                        <div class="student-search">
-
-                            <MudIcon Icon="@Icons.Material.Filled.Search"
-                                     Size="Size.Small" />
-
-                            <input type="text"
-                                   placeholder="Buscar bebé..."
-                                   @bind="_busqueda"
-                                   @bind:event="oninput" />
-
-                        </div>
+                        @if (_bebeEnFoco is Guid bebeFoco)
+                        {
+                            <div class="attendance-direct">
+                                <div>
+                                    <strong>Asistencia individual</strong>
+                                    <span>@(_sesion.Alumnos.FirstOrDefault(a => a.BebeId == bebeFoco)?.NombreCompleto ?? "El alumno ya no pertenece a esta clase")</span>
+                                </div>
+                                <button type="button" class="attendance-direct-button" @onclick="QuitarFocoAlumno">Ver toda la clase</button>
+                                <a class="attendance-direct-button" href="@($"/clientes/{bebeFoco}?tab=asistencia")">Volver al legajo</a>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="student-search">
+                                <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" />
+                                <input type="text" placeholder="Buscar bebé..." @bind="_busqueda" @bind:event="oninput" />
+                            </div>
+                        }
 
 
                         <div class="legend">
@@ -908,6 +916,17 @@
         Name = "sesionId")]
     public Guid? SesionId { get; set; }
 
+    [SupplyParameterFromQuery(Name = "bebeId")]
+    public Guid? BebeAccesoId { get; set; }
+
+    private Guid? _bebeEnFoco;
+    private (Guid? Sesion, Guid? Bebe)? _accesoCargado;
+    private void QuitarFocoAlumno()
+    {
+        _bebeEnFoco = null;
+        _busqueda = string.Empty;
+    }
+
 
     private static readonly CultureInfo Cultura =
         CultureInfo.GetCultureInfo(
@@ -957,6 +976,9 @@
                 return [];
 
 
+            if (_bebeEnFoco is Guid bebe)
+                return _sesion.Alumnos.Where(x => x.BebeId == bebe);
+
             if (string.IsNullOrWhiteSpace(
                 _busqueda))
             {
@@ -986,47 +1008,50 @@
             : "Sin profesor asignado";
 
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnParametersSetAsync()
     {
+        if (_accesoCargado is { } anterior && anterior.Sesion == SesionId && anterior.Bebe == BebeAccesoId) return;
+        _accesoCargado = (SesionId, BebeAccesoId);
+        _cargando = true;
+        _error = null;
+        QuitarFocoAlumno();
+
         try
         {
             await CargarUsuarioAsync();
-
-
-            if (SesionId.HasValue)
+            if (SesionId is Guid sesionId)
             {
-                var sesion =
-                    await AsistenciaService
-                        .ObtenerSesionAsync(
-                            SesionId.Value);
-
-
-                if (sesion is not null)
+                var sesion = await AsistenciaService.ObtenerSesionAsync(sesionId);
+                if (sesion is null)
                 {
-                    _fecha =
-                        sesion.Fecha;
-
-
-                    await CargarDiaAsync(
-                        sesion.SesionClaseId);
-
+                    _sesion = null;
+                    _clases = [];
+                    _observaciones.Clear();
+                    _error = "La clase solicitada ya no existe.";
                     return;
                 }
+
+                _fecha = sesion.Fecha;
+                await CargarDiaAsync(sesionId);
+
+                if (_sesion?.SesionClaseId == sesionId && BebeAccesoId is Guid bebe)
+                {
+                    _bebeEnFoco = bebe;
+                    if (!_sesion.Alumnos.Any(a => a.BebeId == bebe))
+                        _error = "El alumno ya no pertenece a esta clase. Revisá su inscripción o reserva.";
+                }
+                return;
             }
 
-
+            _fecha = FechaArgentina.Hoy;
             await CargarDiaAsync();
         }
         catch (Exception ex)
         {
-            _error =
-                Errores.Mensaje(ex);
+            _sesion = null;
+            _error = Errores.Mensaje(ex);
         }
-        finally
-        {
-            _cargando =
-                false;
-        }
+        finally { _cargando = false; }
     }
 
 
@@ -1077,6 +1102,14 @@
                 || !cierres.Any(c => c.TodoElDia || (c.HoraDesde.HasValue && c.HoraHasta.HasValue
                     && s.HoraInicio < c.HoraHasta.Value && c.HoraDesde.Value < s.HoraFin))).ToList();
 
+
+            if (seleccionarSesionId is Guid solicitada && !_clases.Any(x => x.SesionClaseId == solicitada))
+            {
+                _sesion = null;
+                _observaciones.Clear();
+                _error = "La clase solicitada no está disponible en esta fecha.";
+                return;
+            }
 
             if (_clases.Count == 0)
             {
@@ -1142,6 +1175,9 @@
     private async Task SeleccionarSesionAsync(
         Guid sesionId)
     {
+        if (_sesion?.SesionClaseId != sesionId)
+            QuitarFocoAlumno();
+
         _error =
             null;
 
@@ -1248,6 +1284,7 @@
     private async Task CambiarFecha(
         int dias)
     {
+        QuitarFocoAlumno();
         _fecha =
             _fecha.AddDays(
                 dias);
@@ -1265,6 +1302,7 @@
 
     private async Task IrHoy()
     {
+        QuitarFocoAlumno();
         _fecha =
             FechaArgentina.Hoy;
 
@@ -1418,7 +1456,7 @@ try
 
     private async Task MarcarPendientesPresentes()
     {
-        if (_sesion is null)
+        if (_sesion is null || _bebeEnFoco.HasValue)
             return;
 
 var pendientes =

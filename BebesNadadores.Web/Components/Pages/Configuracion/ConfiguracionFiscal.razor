@@ -9,7 +9,7 @@
 <div class="cfg-fiscal">
     <a class="cfg-back" href="/configuracion"><MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small"/> Volver a Configuración</a>
     <header class="cfg-header">
-        <div><small>ADMINISTRACIÓN · FACTURACIÓN</small><h1>Configuración fiscal</h1><p>Definí el emisor de las facturas y los criterios para asociarlas a las familias.</p></div>
+        <div><small>ADMINISTRACIÓN · FACTURACIÓN</small><h1>Configuración fiscal</h1><p>Definí los emisores autorizados de las facturas y los criterios para asociarlas a las familias.</p></div>
         <button type="button" class="cfg-secondary" disabled="@ocupado" @onclick="Cargar"><MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small"/> Actualizar</button>
     </header>
     @if (error != null) { <div class="cfg-message cfg-error" role="alert">@error</div> }
@@ -17,10 +17,11 @@
     @if (datos != null)
     {
         <section class="cfg-panel">
-            <div class="cfg-section-head"><span class="cfg-icon"><MudIcon Icon="@Icons.Material.Filled.Receipt"/></span><div><h2>Datos del emisor</h2><p>El CUIT se utiliza para validar los comprobantes importados de ARCA.</p></div></div>
+            <div class="cfg-section-head"><span class="cfg-icon"><MudIcon Icon="@Icons.Material.Filled.Receipt"/></span><div><h2>Emisores autorizados</h2><p>El sistema detecta el CUIT de cada listado de ARCA y verifica que coincida con su PDF.</p></div></div>
             <div class="cfg-grid">
                 <label>Razón social<input type="text" maxlength="200" @bind="datos.RazonSocial" disabled="@ocupado"/><small>Nombre legal del natatorio.</small></label>
-                <label>CUIT emisor<input type="text" inputmode="numeric" maxlength="16" placeholder="XX-XXXXXXXX-X" @bind="datos.CuitEmisor" disabled="@ocupado"/><small>El CUIT del PDF debe coincidir con este número.</small></label>
+                <label>CUIT emisor principal<input type="text" inputmode="numeric" maxlength="16" placeholder="XX-XXXXXXXX-X" @bind="datos.CuitEmisor" disabled="@ocupado"/><small>Se conserva el emisor que ya estaba configurado.</small></label>
+                <label class="cfg-full">CUIT emisores adicionales<textarea rows="6" maxlength="2000" placeholder="Un CUIT por línea" @bind="datos.CuitsEmisoresAdicionales" disabled="@ocupado"></textarea><small>Agregá los otros emisores autorizados, uno por línea. No se cambia el remitente del correo.</small></label>
                 <label class="cfg-full">Correo institucional de referencia<input type="email" maxlength="254" @bind="datos.CorreoInstitucional" disabled="@ocupado"/><small>Dato administrativo. El remitente real y las credenciales SMTP se configuran en n8n; guardarlo aquí no cambia el remitente de los workflows.</small></label>
             </div>
         </section>
@@ -48,7 +49,7 @@
     {
         ocupado = true; error = mensaje = null;
         try { datos = await Servicio.ObtenerAsync(); envios = await Facturas.EnviosHabilitadosAsync(); }
-        catch (Exception ex) { datos = null; error = "No se pudo leer la configuración fiscal. Verificá que se haya ejecutado SQL/06_configuracion_fiscal.sql."; System.Diagnostics.Trace.TraceError(ex.ToString()); }
+        catch (Exception ex) { datos = null; error = "No se pudo leer la configuración fiscal. Verificá que se hayan aplicado los scripts de configuración fiscal y multiemisor."; System.Diagnostics.Trace.TraceError(ex.ToString()); }
         finally { ocupado = false; }
     }
     private async Task Guardar()

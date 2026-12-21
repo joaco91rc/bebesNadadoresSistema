@@ -22,10 +22,10 @@
         <section class="fiscal-import-section">
             <small>PASO 1 · LISTADO DEL LOTE</small>
             <h3>Listado ARCA</h3>
-            <p>Seleccioná el Excel (.xlsx) o CSV de comprobantes emitidos.</p>
+            <p>Seleccioná uno o varios Excel (.xlsx) o CSV de comprobantes emitidos. Se detecta el CUIT de cada emisor.</p>
             <div class="fiscal-file-control">
                 <InputFile id="fiscal-archivo-arca" class="fiscal-file-input" OnChange="CargarListado"
-                           accept=".xlsx,.csv" disabled="@ocupado" />
+                           accept=".xlsx,.csv" multiple disabled="@ocupado" />
                 <label for="fiscal-archivo-arca" class="fiscal-upload-button @(ocupado ? "is-disabled" : "")">
                     <MudIcon Icon="@Icons.Material.Filled.TableChart" Size="Size.Small" /> Seleccionar Excel / CSV
                 </label>
@@ -34,17 +34,17 @@
             {
                 <div class="fiscal-file-result fiscal-file-result--ok">
                     <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Size="Size.Small" />
-                    <div><strong>@listadoNombre</strong><small>@listado.Count filas leídas</small></div>
+                    <div><strong>@listadoNombre</strong><small>@listado.Count filas leídas · @(listado.Select(x => x.Emisor).Distinct().Count()) emisores</small><small>CUIT: @(string.Join(", ", listado.Select(x => x.Emisor).Distinct()))</small></div>
                 </div>
                 <button class="fiscal-clear-button" disabled="@ocupado" @onclick="QuitarListado">Quitar listado</button>
                 <div class="fiscal-banner">Vista previa: @prevision.Count comprobantes examinados. El Excel por sí solo no guarda facturas ni genera nuevos pagos; necesitás adjuntar los PDF correspondientes.</div>
                 @if (prevision.Count > 0)
                 {
                     <details><summary>Ver identificación preliminar de receptores</summary>
-                        <div class="fiscal-table"><table><thead><tr><th>Factura</th><th>Documento</th><th>Importe</th><th>Alumno(s)</th><th>Resultado preliminar</th></tr></thead><tbody>
+                        <div class="fiscal-table"><table><thead><tr><th>Factura</th><th>CUIT emisor</th><th>Documento</th><th>Importe</th><th>Alumno(s)</th><th>Resultado preliminar</th></tr></thead><tbody>
                         @foreach(var item in prevision.Take(100))
                         {
-                            <tr><td>@item.Comprobante</td><td>@item.Receptor</td><td>@item.Importe.ToString("C2",System.Globalization.CultureInfo.GetCultureInfo("es-AR"))</td><td>@item.Alumnos</td><td>@item.Situacion</td></tr>
+                            <tr><td>@item.Comprobante</td><td>@item.Emisor</td><td>@item.Receptor</td><td>@item.Importe.ToString("C2",System.Globalization.CultureInfo.GetCultureInfo("es-AR"))</td><td>@item.Alumnos</td><td>@item.Situacion</td></tr>
                         }
                         </tbody></table></div>
                     </details>
@@ -110,7 +110,7 @@
     <section><small>ENVIADAS</small><strong>@filas.Count(x => x.Estado == "Enviado")</strong></section>
 </div>
 <div class="fiscal-panel">
-    <div class="fiscal-toolbar"><input placeholder="Buscar alumno, responsable, documento o factura…" @bind="buscar"
+    <div class="fiscal-toolbar"><input placeholder="Buscar alumno, responsable, CUIT o factura…" @bind="buscar"
                                            @bind:event="oninput" /><input type="month" value="@mes" @onchange="CambiarMes" /><select
         @bind="estado">
         <option value="">Todos los estados</option>
@@ -121,7 +121,7 @@
         <option>Error</option>
         <option>Sin vincular</option>
         <option>Sin alumnos</option>
-    </select><button disabled="@ocupado" @onclick="Seleccionar">Seleccionar pendientes visibles</button><button
+    </select><select @bind="emisorFiltro"><option value="">Todos los emisores</option>@foreach (var cuit in filas.Select(x=>x.Emisor).Distinct().OrderBy(x=>x)) { <option value="@cuit">@cuit</option> }</select><button disabled="@ocupado" @onclick="Seleccionar">Seleccionar pendientes visibles</button><button
     disabled="@(ocupado || seleccion.Count == 0 || !enviosHabilitados)" @onclick="()=>confirmar=true">Preparar
     envío (@seleccion.Count)</button></div>
     <div class="fiscal-table">
@@ -130,6 +130,7 @@
                 <tr>
                     <th></th>
                     <th>Factura / Fecha</th>
+                    <th>CUIT emisor</th>
                     <th>Receptor fiscal</th>
                     <th>Importe</th>
                     <th>Destinatario</th>
@@ -146,6 +147,7 @@
                                        disabled="@(ocupado || f.Estado != "Pendiente" || !ListaParaEnviar(f))"
                                        @onchange="e=>Marcar(f.Id,e.Value is true)" /></td>
                             <td><strong>@f.Comprobante</strong><small>@f.Fecha.ToString("dd/MM/yyyy")</small></td>
+                            <td>@f.Emisor</td>
                             <td>@f.Receptor<small>@(f.Contrastada ? "Contrastada con ARCA" : "Leída del PDF")</small></td>
                             <td>@f.Importe.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("es-AR"))</td>
                             <td>@(f.ResponsableNombre ?? "Sin vincular")<small>@f.Destinatario</small></td>
@@ -273,7 +275,7 @@
     private List<string> detalles = [];
     private HashSet<Guid> seleccion = [];
     private string buscar = "", estado = "", avance = "", buscarContacto = "", contactoId = "";
-    private string mes = "";
+    private string mes = "", emisorFiltro = "";
     private bool ocupado, recordar, verificado, confirmar;
     private string? mensaje;
     private FacturaFila? vinculo, facturaAlumnos;
@@ -308,7 +310,7 @@ ex)
     private static bool Coincide(string texto, string
 filtro) => texto.Contains(filtro.Trim(), StringComparison.OrdinalIgnoreCase);
     private IEnumerable<FacturaFila>
-Visible => filas.Where(f => (mes == "" || f.Fecha.ToString("yyyy-MM") == mes) && (estado == "" || estado == f.Estado || (estado == "Sin vincular" && !f.Vinculada) || (estado == "Sin alumnos" && f.Alumnos.Count == 0)) && Coincide(f.Comprobante + " " + f.Receptor + " " + f.ResponsableNombre + " " + f.Destinatario + " " + string.Join(" ", f.Alumnos.Select(a => a.Nombre)), buscar));
+Visible => filas.Where(f => (emisorFiltro == "" || f.Emisor == emisorFiltro) && (mes == "" || f.Fecha.ToString("yyyy-MM") == mes) && (estado == "" || estado == f.Estado || (estado == "Sin vincular" && !f.Vinculada) || (estado == "Sin alumnos" && f.Alumnos.Count == 0)) && Coincide(f.Comprobante + " " + f.Emisor + " " + f.Receptor + " " + f.ResponsableNombre + " " + f.Destinatario + " " + string.Join(" ", f.Alumnos.Select(a => a.Nombre)), buscar));
     private bool enviosHabilitados;
     protected override Task OnInitializedAsync() => Cargar();
     private async Task Cargar()
@@ -327,13 +329,27 @@ Servicio.ContactosAsync(); seleccion.RemoveWhere(id => !filas.Any(f => f.Id == i
     {
         ocupado = true; listado = null; listadoNombre = null; prevision = []; try
         {
-            using var
-ms = new MemoryStream(); await
-e.File.OpenReadStream(10 * 1024 * 1024).CopyToAsync(ms); listado = FacturasService.LeerListado(ms.ToArray(), e.File.Name); listadoNombre = e.File.Name;
-            prevision = await Servicio.PrevisualizarListadoAsync(listado);
-            mensaje = $"Listado ARCA leído: {listado.Count} comprobantes. La vista previa NO registra facturas ni envía correos.";
+            var archivos = e.GetMultipleFiles(20);
+            var lote = new List<FilaArca>();
+            foreach (var archivo in archivos)
+            {
+                using var ms = new MemoryStream();
+                await using var stream = archivo.OpenReadStream(10 * 1024 * 1024);
+                await stream.CopyToAsync(ms);
+                var registros = FacturasService.LeerListado(ms.ToArray(), archivo.Name);
+                lote.AddRange(registros);
+                if (lote.Count > 50000) throw new InvalidDataException("El lote supera 50.000 filas; dividilo en lotes más pequeños.");
+            }
+            // Exportaciones de períodos solapados pueden repetir exactamente el mismo comprobante.
+            // No fusionar filas discrepantes: el cotejo del PDF debe seguir siendo inequívoco.
+            lote = lote.Distinct().ToList();
+            if (lote.Count == 0) throw new InvalidDataException("No se encontraron comprobantes en los listados.");
+            prevision = await Servicio.PrevisualizarListadoAsync(lote);
+            listado = lote;
+            listadoNombre = archivos.Count == 1 ? archivos[0].Name : $"{archivos.Count} listados ARCA";
+            mensaje = $"Listados ARCA leídos: {listado.Count} comprobantes, {listado.Select(x=>x.Emisor).Distinct().Count()} emisores. La vista previa NO registra facturas ni envía correos.";
         }
-        catch (Exception ex) { mensaje = ex.Message; }
+        catch (Exception ex) { listado = null; listadoNombre = null; prevision = []; mensaje = ex.Message; }
         finally { ocupado = false; }
     }
     private async Task Importar(InputFileChangeEventArgs e)

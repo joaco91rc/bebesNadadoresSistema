@@ -1,0 +1,119 @@
+@using System.Globalization
+@using BebesNadadores.Application.Bebes.Dtos
+@using BebesNadadores.Domain.Common
+@using BebesNadadores.Domain.Enums
+
+<section class="ha-content">
+    <div class="ha-toolbar">
+        <div class="ha-horarios">
+            <strong>Horario fijo</strong>
+            <HorariosFijosAlumno @key="BebeId" BebeId="BebeId" />
+        </div>
+        @if (MostrarAccesoClase)
+        {
+            <AuthorizeView Policy="@PoliticasSistema.GestionAdministrativa">
+                <Authorized>
+                    @if (ClaseParaRegistrar is { SesionClaseId: Guid sesionId } clase)
+                    {
+                        <a class="ha-class-link" href="@($"/asistencia?sesionId={sesionId}&bebeId={BebeId}")">
+                            <MudIcon Icon="@Icons.Material.Filled.EventAvailable" Size="Size.Small" />
+                            <div>
+                                <strong>Registrar asistencia</strong>
+                                <small>@(clase.Fecha == FechaArgentina.Hoy ? "Hoy" : clase.Fecha.ToString("dddd dd/MM", Cultura)) · @clase.HoraInicio.ToString("HH:mm") · @clase.Nivel</small>
+                            </div>
+                            <MudIcon Icon="@Icons.Material.Filled.ArrowForward" Size="Size.Small" />
+                        </a>
+                    }
+                    else
+                    {
+                        <span class="ha-no-class">No hay una próxima clase disponible para registrar asistencia.</span>
+                    }
+                </Authorized>
+            </AuthorizeView>
+        }
+    </div>
+
+    <div class="ha-metrics">
+        <div class="ha-metric"><span>Asistencia</span><strong>@Porcentaje%</strong></div>
+        <div class="ha-metric ha-present"><span>Presentes</span><strong>@Contar(EstadoAsistencia.Presente)</strong></div>
+        <div class="ha-metric ha-notified"><span>Con aviso</span><strong>@Contar(EstadoAsistencia.AusenteConAviso)</strong></div>
+        <div class="ha-metric ha-absent"><span>Sin aviso</span><strong>@Contar(EstadoAsistencia.Ausente)</strong></div>
+    </div>
+
+    <div class="ha-filter">
+        <div class="ha-filter-input">
+            <label>Estado
+                <select @bind="_estado">
+                    <option value="">Todos los estados</option>
+                    <option value="@EstadoAsistencia.Presente.ToString()">Presentes</option>
+                    <option value="@EstadoAsistencia.AusenteConAviso.ToString()">Ausentes con aviso</option>
+                    <option value="@EstadoAsistencia.Ausente.ToString()">Ausentes sin aviso</option>
+                    <option value="@EstadoAsistencia.Pendiente.ToString()">Pendientes</option>
+                </select>
+            </label>
+        </div>
+        <span class="ha-count">@Filtradas.Count() de @Asistencias.Count registros · Últimos 90 días</span>
+    </div>
+
+    <div class="ha-list">
+        @if (!Filtradas.Any())
+        {
+            <div class="ha-empty">
+                <MudIcon Icon="@Icons.Material.Filled.EventNote" />
+                <span>No hay asistencias para el estado seleccionado.</span>
+            </div>
+        }
+        else
+        {
+            @foreach (var asistencia in Filtradas)
+            {
+                <article class="ha-row" @key="asistencia.AsistenciaId">
+                    <div class="ha-date">
+                        <strong>@asistencia.Fecha.Day.ToString("00")</strong>
+                        <span>@asistencia.Fecha.ToString("MMM", Cultura).TrimEnd('.').ToUpperInvariant()</span>
+                    </div>
+                    <div class="ha-detail">
+                        <strong>@asistencia.Nivel</strong>
+                        <span>@asistencia.Fecha.ToString("dddd dd/MM/yyyy", Cultura) · @asistencia.HoraInicio.ToString("HH:mm")</span>
+                        @if (asistencia.EsRecupero) { <small class="ha-recovery">Clase de recupero</small> }
+                        @if (!string.IsNullOrWhiteSpace(asistencia.Observaciones)) { <small>@asistencia.Observaciones</small> }
+                    </div>
+                    <span class="ha-badge @ClaseEstado(asistencia.Estado)">@TextoEstado(asistencia.Estado)</span>
+                </article>
+            }
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter] public Guid BebeId { get; set; }
+    [Parameter] public IReadOnlyList<AsistenciaLegajoDto> Asistencias { get; set; } = Array.Empty<AsistenciaLegajoDto>();
+    [Parameter] public EstadoAsistencia? FiltroInicial { get; set; }
+    [Parameter] public bool MostrarAccesoClase { get; set; }
+    [Parameter] public ProximaClaseLegajoDto? ClaseParaRegistrar { get; set; }
+
+    private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("es-AR");
+    private string _estado = "";
+    protected override void OnInitialized() => _estado = FiltroInicial?.ToString() ?? "";
+
+    private int Contar(EstadoAsistencia estado) => Asistencias.Count(a => a.Estado == estado);
+    private int Marcadas => Asistencias.Count(a => a.Estado != EstadoAsistencia.Pendiente);
+    private int Porcentaje => Marcadas == 0 ? 0 : (int)Math.Round(Contar(EstadoAsistencia.Presente) * 100d / Marcadas);
+    private IEnumerable<AsistenciaLegajoDto> Filtradas => Asistencias
+        .Where(a => string.IsNullOrEmpty(_estado) || a.Estado.ToString() == _estado)
+        .OrderByDescending(a => a.Fecha).ThenByDescending(a => a.HoraInicio);
+    private static string ClaseEstado(EstadoAsistencia estado) => estado switch
+    {
+        EstadoAsistencia.Presente => "ha-present",
+        EstadoAsistencia.AusenteConAviso => "ha-notified",
+        EstadoAsistencia.Ausente => "ha-absent",
+        _ => "ha-pending"
+    };
+    private static string TextoEstado(EstadoAsistencia estado) => estado switch
+    {
+        EstadoAsistencia.Presente => "Presente",
+        EstadoAsistencia.AusenteConAviso => "Ausente con aviso",
+        EstadoAsistencia.Ausente => "Ausente sin aviso",
+        _ => "Pendiente"
+    };
+}

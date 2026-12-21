@@ -1,0 +1,264 @@
+@page "/datos-facturacion/pendientes"
+@attribute [Authorize(Policy = PoliticasSistema.GestionCaja)]
+@using BebesNadadores.Web.Services.Facturas
+@using BebesNadadores.Application.Comunicaciones
+@using BebesNadadores.Domain.Common
+@using BebesNadadores.Domain.Enums
+@using BebesNadadores.Infrastructure.Persistence
+@using Microsoft.EntityFrameworkCore
+@using static BebesNadadores.Web.Services.Facturas.PendientesDatosFiscales
+@inject FacturasService Servicio
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject IWhatsAppService WhatsAppService
+@inject IJSRuntime JS
+
+<PageTitle>Datos fiscales pendientes | Bebés Nadadores</PageTitle>
+
+<div class="pf-page">
+    <header class="pf-header">
+        <div>
+            <h1>Datos fiscales pendientes</h1>
+            <p>Alumnos de la turnera vigente que todavía necesitan registrar su titular fiscal o habilitar el envío de facturas.</p>
+        </div>
+        <div class="pf-actions">
+            <a class="pf-button" href="/datos-facturacion">Datos de facturación</a>
+            <a class="pf-button" href="/datos-facturacion/importar">Importar familias</a>
+            <button type="button" class="pf-button pf-primary" @onclick="CargarAsync" disabled="@(ocupado||enviando)"><MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" /> Actualizar</button>
+        </div>
+    </header>
+
+    @if(error is not null){<div class="pf-alert pf-error" role="alert">@error</div>}
+    @if(mensaje is not null){<div class="pf-alert" role="status">@mensaje</div>}
+    @if(ocupado){<MudProgressLinear Indeterminate="true" Color="Color.Primary" />}
+
+    @if(errorCarga is false)
+    {
+        <section class="pf-metrics" aria-label="Resumen de pendientes de la turnera actual">
+            <button type="button" class="pf-metric @(grupo=="todos"?"seleccionado":"")" @onclick='()=>CambiarGrupo("todos")'>
+                <span>Alumnos en turnera vigente</span><strong>@totalActivos</strong><small>@items.Count pendientes en total</small>
+            </button>
+            <button type="button" class="pf-metric @(grupo=="documento"?"seleccionado":"")" @onclick='()=>CambiarGrupo("documento")'>
+                <span>Sin titular fiscal / DNI-CUIL</span><strong>@items.Count(x=>x.Tiene(TipoMotivo.Documento))</strong><small>Registrar datos del titular</small>
+            </button>
+            <button type="button" class="pf-metric @(grupo=="destino"?"seleccionado":"")" @onclick='()=>CambiarGrupo("destino")'>
+                <span>Datos cargados, envío pendiente</span><strong>@items.Count(x=>!x.Tiene(TipoMotivo.Documento))</strong><small>Correo o habilitación fiscal pendiente</small>
+            </button>
+            <div class="pf-metric pf-metric-static">
+                <span>Listos para recibir facturas</span><strong>@totalListos</strong><small>@totalConDatos con identidad fiscal registrada</small>
+            </div>
+        </section>
+
+        <section class="pf-panel">
+            <div class="pf-filtros">
+                <label class="pf-buscar">
+                    Buscar alumno o responsable
+                    <input type="search" placeholder="Nombre o apellido" @bind="buscar" @bind:event="oninput" @bind:after="ReiniciarPagina" />
+                </label>
+                <label>
+                    Seguimiento
+                    <select @bind="grupo" @bind:after="ReiniciarPagina">
+                        <option value="documento">Sin datos fiscales del titular</option>
+                        <option value="destino">Con datos, envío pendiente</option>
+                        <option value="todos">Todos los pendientes</option>
+                        <option value="reclamar">Reclamar a la familia</option>
+                        <option value="interna">Revisión interna</option>
+                        <option value="whatsapp">Con WhatsApp para reclamar</option>
+                    </select>
+                </label>
+                <label>
+                    Motivo
+                    <select @bind="motivo" @bind:after="ReiniciarPagina">
+                        <option value="">Todos</option>
+                        <option value="@TipoMotivo.Documento">Falta DNI/CUIL fiscal</option>
+                        <option value="@TipoMotivo.Responsable">Sin responsable activo</option>
+                        <option value="@TipoMotivo.ContactoPrincipal">Falta revisar contacto principal</option>
+                        <option value="@TipoMotivo.Correo">Falta correo</option>
+                        <option value="@TipoMotivo.AutorizacionContacto">Autorización de comunicaciones</option>
+                        <option value="@TipoMotivo.AutorizacionFiscal">Documento sin habilitar</option>
+                        <option value="@TipoMotivo.DestinoFiscal">Revisar destinatario</option>
+                    </select>
+                </label>
+                <label>
+                    Día de asistencia
+                    <select @bind="dia" @bind:after="ReiniciarPagina">
+                        <option value="">Todos</option>
+                        @foreach(var d in Enum.GetValues<DiaSemana>()){<option value="@d">@Horario.TextoDia(d)</option>}
+                    </select>
+                </label>
+                <label>
+                    Mostrar
+                    <select @bind="porPagina" @bind:after="ReiniciarPagina">
+                        <option value="25">25 por página</option>
+                        <option value="50">50 por página</option>
+                        <option value="100">100 por página</option>
+                    </select>
+                </label>
+            </div>
+            <div class="pf-table-top">
+                <strong>@Filtradas.Count alumnos encontrados</strong>
+                <span>Padrón de todos los horarios vigentes hoy, sin repetir alumnos. Actualizá después de guardar o importar.</span>
+            </div>
+            <div class="pf-table">
+                <table>
+                    <thead><tr><th>Alumno y horario</th><th>Datos pendientes</th><th>Contacto</th><th>Acciones</th></tr></thead>
+                    <tbody>
+                        @foreach(var item in Filtradas.Skip(pagina*porPagina).Take(porPagina))
+                        {
+                            <tr @key="item.BebeId">
+                                <td class="pf-alumno">
+                                    <strong>@item.Alumno</strong>
+                                    @foreach(var horario in item.Horarios){<small>@horario.Texto</small>}
+                                </td>
+                                <td>
+                                    <div class="pf-motivos">
+                                        @foreach(var m in item.Motivos)
+                                        {
+                                            <span class="pf-tag @(m.Tipo==TipoMotivo.Documento?"pf-tag-documento":"")">@m.Texto</span>
+                                        }
+                                    </div>
+                                    <small>@(item.ParaReclamar?"Reclamar datos":"Revisión interna")</small>
+                                </td>
+                                <td class="pf-contacto">
+                                    @if(item.Principal is { } principal){
+                                        <strong>@NombreContacto(principal)</strong><small>Contacto principal</small>
+                                        <small>@(string.IsNullOrWhiteSpace(principal.Email)?"Sin correo":principal.Email)</small>
+                                    }else{<small>Sin contacto principal válido</small>}
+                                    @if(item.ContactoWhatsApp is { } contacto){
+                                        <small>WhatsApp: @NombreContacto(contacto) · @contacto.WhatsApp</small>
+                                    }else{<small class="pf-no-whatsapp">Sin WhatsApp autorizado válido</small>}
+                                </td>
+                                <td>
+                                    <div class="pf-row-actions">
+                                        <a href="@($"/clientes/{item.BebeId}/datos-fiscales")" target="_blank" rel="noopener" class="pf-button" title="Abrir datos fiscales en otra pestaña"><MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" /> Datos fiscales</a>
+                                        <a href="@($"/clientes/{item.BebeId}")" target="_blank" rel="noopener" class="pf-button" title="Abrir el legajo en otra pestaña">Legajo</a>
+                                        @if(item.PuedeReclamarWhatsApp)
+                                        {
+                                            <button type="button" class="pf-button pf-whatsapp" disabled="@(ocupado||enviando)" @onclick="()=>AbrirWhatsAppAsync(item)" title="Abrir WhatsApp con el pedido de datos"><MudIcon Icon="@Icons.Material.Filled.Chat" Size="Size.Small" /> Reclamar</button>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                        @if(Filtradas.Count==0&&!ocupado)
+                        {
+                            <tr><td colspan="4" class="pf-empty">No hay alumnos pendientes para estos filtros.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <footer class="pf-paginador">
+                <button type="button" class="pf-button" disabled="@(ocupado||pagina==0)" @onclick="()=>pagina--">Anterior</button>
+                <span>Página @(pagina+1) de @TotalPaginas</span>
+                <button type="button" class="pf-button" disabled="@(ocupado||pagina+1>=TotalPaginas)" @onclick="()=>pagina++">Siguiente</button>
+            </footer>
+        </section>
+        <p class="pf-nota">Abrir WhatsApp prepara el mensaje; la administrativa decide si enviarlo. Los alumnos con titular fiscal registrado salen del filtro Sin datos fiscales, aunque todavía necesiten habilitar el correo o el documento. Al habilitar el envío dejan de figurar en todos los pendientes.</p>
+    }
+</div>
+
+@code {
+    private List<Pendiente> items=[];
+    private string buscar="",motivo="",dia="",grupo="documento";
+    private bool ocupado=true,errorCarga,enviando;
+    private string? error,mensaje;
+    private int pagina,porPagina=25,totalActivos,totalConDatos,totalListos;
+    private List<Pendiente> Filtradas=>items.Where(x=>
+        (grupo=="todos"||grupo=="documento"&&x.Tiene(TipoMotivo.Documento)||grupo=="destino"&&!x.Tiene(TipoMotivo.Documento)
+        ||grupo=="reclamar"&&x.ParaReclamar||grupo=="interna"&&!x.ParaReclamar||grupo=="whatsapp"&&x.PuedeReclamarWhatsApp)
+        &&(motivo==""||x.Motivos.Any(m=>m.Tipo.ToString()==motivo))
+        &&(dia==""||x.Horarios.Any(h=>h.Dia.ToString()==dia))
+        &&Coincide(x)).ToList();
+    private bool Coincide(Pendiente item)
+    {
+        var q=ImportadorDatosFamilias.Normal(buscar);
+        if(q=="")return true;
+        var texto=ImportadorDatosFamilias.Normal(item.Alumno+" "+item.Principal?.Nombre+" "+item.ContactoWhatsApp?.Nombre);
+        return q.Split(' ',StringSplitOptions.RemoveEmptyEntries).All(p=>texto.Contains(p,StringComparison.Ordinal));
+    }
+    private static string NombreContacto(Contacto contacto)=>ImportadorDatosFamilias.EsLegacySinNombre(contacto.Nombre,contacto.Dni)?"Contacto migrado sin identificar":contacto.Nombre;
+    private int TotalPaginas=>Math.Max(1,(Filtradas.Count+porPagina-1)/porPagina);
+    private void ReiniciarPagina()=>pagina=0;
+    private void CambiarGrupo(string valor){grupo=valor;motivo="";dia="";ReiniciarPagina();}
+    protected override Task OnInitializedAsync()=>CargarAsync();
+
+    private bool TelefonoWhatsappValido(string? numero)
+    {
+        // La normalización del servicio existente emite números argentinos 549.
+        // Exigir también la longitud de un móvil para no abrir números incompletos.
+        var url=WhatsAppService.CrearUrlChat(numero);
+        if(!Uri.TryCreate(url,UriKind.Absolute,out var uri)||uri.Host!="wa.me")return false;
+        var telefono=uri.AbsolutePath.Trim('/');
+        return telefono.Length==13&&telefono.StartsWith("549",StringComparison.Ordinal)&&telefono.All(char.IsAsciiDigit);
+    }
+
+    private async Task CargarAsync()
+    {
+        ocupado=true;errorCarga=false;error=null;mensaje=null;
+        try
+        {
+            await using var db=await DbFactory.CreateDbContextAsync();
+            var hoy=FechaArgentina.Hoy;
+            var turnos=await VinculosTurneraVigente(db,hoy)
+                .Select(t=>new {t.Inscripcion.BebeId,Dia=t.Turno.DiaSemana,Hora=t.Turno.HoraInicio})
+                .Distinct().ToListAsync();
+            var porHorario=turnos.ToLookup(t=>t.BebeId,t=>new Horario(t.Dia,t.Hora));
+            var idsTurnera=turnos.Select(t=>t.BebeId).ToHashSet();
+            var alumnos=(await Servicio.ResumenAlumnosAsync()).Where(x=>x.Activo&&idsTurnera.Contains(x.Id)).ToList();
+            totalActivos=alumnos.Count;
+            totalConDatos=alumnos.Count(TieneDatosFiscales);
+            totalListos=alumnos.Count(Preparado);
+            var pendientes=alumnos.Where(x=>!Preparado(x)).ToList();
+            var ids=pendientes.Select(x=>x.Id).ToArray();
+            if(ids.Length==0){items=[];ReiniciarPagina();return;}
+            var contactos=await db.BebesResponsables.AsNoTracking().Where(r=>ids.Contains(r.BebeId))
+                .Select(r=>new {
+                    r.BebeId,r.ResponsableId,r.Responsable.Nombre,r.Responsable.Apellido,
+                    r.Responsable.Dni,r.Responsable.Email,r.Responsable.WhatsApp,
+                    r.Responsable.Activo,r.EsContactoPrincipal,r.AutorizaComunicaciones
+                }).ToListAsync();
+            var porBebe=contactos.ToLookup(r=>r.BebeId,r=>new Contacto(r.ResponsableId,
+                (r.Nombre+" "+r.Apellido).Trim(),r.Dni,r.Email,r.WhatsApp,r.Activo,r.EsContactoPrincipal,r.AutorizaComunicaciones));
+            items=pendientes.Select(a=>Evaluar(a,porBebe[a.Id],porHorario[a.Id],TelefonoWhatsappValido))
+                .OfType<Pendiente>().OrderBy(a=>a.Alumno,StringComparer.CurrentCultureIgnoreCase).ToList();
+            ReiniciarPagina();
+        }
+        catch
+        {
+            items=[];totalActivos=totalConDatos=totalListos=0;errorCarga=true;
+            error="No se pudieron consultar los datos fiscales pendientes. Volvé a intentar con Actualizar.";
+        }
+        finally{ocupado=false;}
+    }
+
+    private async Task AbrirWhatsAppAsync(Pendiente item)
+    {
+        if(enviando||ocupado||!item.PuedeReclamarWhatsApp||item.ContactoWhatsApp is not { } contacto)return;
+        enviando=true;error=null;mensaje=null;
+        try
+        {
+            // Volver a comprobar la autorización y el teléfono por si otro usuario
+            // modificó el legajo desde que se cargó la lista.
+            await using var db=await DbFactory.CreateDbContextAsync();
+            var activo=await VinculosTurneraVigente(db,FechaArgentina.Hoy).AnyAsync(t=>t.Inscripcion.BebeId==item.BebeId);
+            var contactosActuales=await db.BebesResponsables.AsNoTracking().Where(r=>r.BebeId==item.BebeId)
+                .Select(r=>new Contacto(r.ResponsableId,(r.Responsable.Nombre+" "+r.Responsable.Apellido).Trim(),
+                    r.Responsable.Dni,r.Responsable.Email,r.Responsable.WhatsApp,
+                    r.Responsable.Activo,r.EsContactoPrincipal,r.AutorizaComunicaciones)).ToListAsync();
+            var actual=await Servicio.IdentidadesAsync(item.BebeId);
+            var vigente=Evaluar(new ResumenFiscalAlumno(item.BebeId,item.Alumno,activo,actual),
+                contactosActuales,item.Horarios,TelefonoWhatsappValido);
+            if(vigente is null||!vigente.PuedeReclamarWhatsApp||vigente.ContactoWhatsApp is not { } destinatario
+                ||destinatario.Id!=contacto.Id||destinatario.WhatsApp!=contacto.WhatsApp)
+            {
+                await CargarAsync();
+                if(!errorCarga)mensaje="El legajo cambió. Se actualizó la lista antes de abrir un mensaje.";
+                return;
+            }
+            var url=WhatsAppService.CrearUrl(destinatario.WhatsApp!,MensajeWhatsApp(vigente));
+            await JS.InvokeVoidAsync("abrirWhatsAppBebesNadadores",url);
+            mensaje="Se abrió WhatsApp con el pedido de datos. Revisá el mensaje antes de enviarlo.";
+        }
+        catch{error="No se pudo abrir WhatsApp. Revisá el contacto del alumno y volvé a intentar.";}
+        finally{enviando=false;}
+    }
+}

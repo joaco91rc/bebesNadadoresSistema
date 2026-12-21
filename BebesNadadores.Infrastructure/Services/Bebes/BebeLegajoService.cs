@@ -90,7 +90,7 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
         // PRÓXIMA CLASE
         // =====================================================
 
-        var proximaClase = await ObtenerProximaClaseRealAsync(db, bebeId, inscripciones, hoy, ct);
+        var (proximaClase, claseParaRegistrarAsistencia) = await ObtenerClasesRealesAsync(db, bebeId, inscripciones, hoy, ct);
         var inscripcionId = inscripcion?.Id ?? Guid.Empty;
         var tieneClaseRealizada = await db.Asistencias.AsNoTracking().AnyAsync(x =>
             x.InscripcionId == inscripcionId && x.BebeId == bebeId && x.Estado == EstadoAsistencia.Presente, ct);
@@ -153,7 +153,7 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
             .Asistencias.AsNoTracking()
             .Include(x => x.SesionClase)
                 .ThenInclude(x => x.Nivel)
-            .Where(x => x.BebeId == bebeId && x.SesionClase.Fecha >= desde)
+            .Where(x => x.BebeId == bebeId && x.SesionClase.Fecha >= desde && x.SesionClase.Fecha <= hoy)
             .OrderByDescending(x => x.SesionClase.Fecha)
             .ThenByDescending(x => x.SesionClase.HoraInicio)
             .ToListAsync(ct);
@@ -303,7 +303,8 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
             recuperacionesDto,
             pagadoMesActual,
             pagosDto
-        ) { PrimeraClaseReservada = primeraDto, PrimeraClaseRealizada = primeraRealizada,
+        ) { ClaseParaRegistrarAsistencia = bebe.Estado == EstadoBebe.Activo ? claseParaRegistrarAsistencia : null,
+            PrimeraClaseReservada = primeraDto, PrimeraClaseRealizada = primeraRealizada,
             TieneClaseRealizada = tieneClaseRealizada, PrimeraClaseReservadaSesionId = primera?.SesionClaseId, PrimeraClasePorReprogramar = pendientePrimera };
     }
 
@@ -368,7 +369,7 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
     // PRÓXIMA CLASE RECURRENTE
     // =========================================================
 
-    private static async Task<ProximaClaseLegajoDto?> ObtenerProximaClaseRealAsync(AppDbContext db, Guid bebeId, IReadOnlyList<Inscripcion> inscripciones, DateOnly hoy, CancellationToken ct)
+    private static async Task<(ProximaClaseLegajoDto? Proxima, ProximaClaseLegajoDto? ParaRegistrar)> ObtenerClasesRealesAsync(AppDbContext db, Guid bebeId, IReadOnlyList<Inscripcion> inscripciones, DateOnly hoy, CancellationToken ct)
     {
         var ahora = TimeOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-3)).DateTime);
         var vigentes = inscripciones.Where(x => x.Estado == EstadoInscripcion.Activa && (x.FechaFin == null || x.FechaFin >= hoy)).ToList();
@@ -379,11 +380,37 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
         var recuperos = await db.Recuperaciones.AsNoTracking().Where(x => x.BebeId == bebeId && x.Estado == EstadoRecuperacion.Reservada && x.SesionUsoId != null && x.SesionUso!.Fecha >= hoy).Select(x => x.SesionUsoId!.Value).ToListAsync(ct);
         var especiales = reservas.Concat(recuperos).ToHashSet();
         var sesiones = await db.SesionesClase.AsNoTracking().Include(x => x.Nivel).Include(x => x.Profesores).ThenInclude(x => x.Profesor)
-            .Where(x => x.Estado == EstadoSesionClase.Programada && x.Turno.Estado != EstadoTurno.Baja && x.Fecha >= hoy && (x.Fecha > hoy || x.HoraInicio >= ahora) && (turnos.Contains(x.TurnoId) || especiales.Contains(x.Id)))
+            .Where(x => (x.Estado == EstadoSesionClase.Programada || (x.Fecha == hoy && x.Estado == EstadoSesionClase.Finalizada))
+                && x.Turno.Estado != EstadoTurno.Baja && x.Fecha >= hoy && (turnos.Contains(x.TurnoId) || especiales.Contains(x.Id)))
             .OrderBy(x => x.Fecha).ThenBy(x => x.HoraInicio).ToListAsync(ct);
-        var sesion = sesiones.FirstOrDefault(s => especiales.Contains(s.Id) || vigentes.Any(i => i.FechaInicio <= s.Fecha && (i.FechaFin == null || i.FechaFin >= s.Fecha) && i.Turnos.Any(t => t.TurnoId == s.TurnoId) && !PrimeraClaseExcepcional.TodaviaNoComenzo(primeras, i.Id, s.Fecha)));
-        if (sesion is null) return null;
-        return new ProximaClaseLegajoDto(sesion.TurnoId, sesion.Fecha, ConvertirDiaSemana(sesion.Fecha.DayOfWeek), sesion.HoraInicio, sesion.HoraFin, sesion.Nivel.Nombre, sesion.Sector, sesion.Profesores.OrderByDescending(p => p.EsPrincipal).Select(p => $"{p.Profesor.Nombre} {p.Profesor.Apellido}".Trim()).ToList());
+        if (sesiones.Count == 0) return (null, null);
+        var hasta = sesiones[^1].Fecha;
+        var cierres = (await db.DiasNoLaborables.AsNoTracking()
+            .Where(c => c.Activo && c.Fecha >= hoy && c.Fecha <= hasta).ToListAsync(ct)).ToLookup(c => c.Fecha);
+        // HoraFin es una propiedad calculada (no mapeada por EF); comparar en memoria.
+        var elegibles = sesiones.Where(s => (s.Estado == EstadoSesionClase.Finalizada
+                || !cierres[s.Fecha].Any(c => c.TodoElDia || (c.HoraDesde.HasValue && c.HoraHasta.HasValue
+                    && s.HoraInicio < c.HoraHasta.Value && c.HoraDesde.Value < s.HoraFin)))
+            && (especiales.Contains(s.Id) || vigentes.Any(i => i.FechaInicio <= s.Fecha && (i.FechaFin == null || i.FechaFin >= s.Fecha) && i.Turnos.Any(t => t.TurnoId == s.TurnoId) && !PrimeraClaseExcepcional.TodaviaNoComenzo(primeras, i.Id, s.Fecha)))).ToList();
+        var proxima = elegibles.FirstOrDefault(s => s.Estado == EstadoSesionClase.Programada && (s.Fecha > hoy || s.HoraInicio >= ahora));
+
+        // El acceso operativo debe permitir marcar o corregir la clase de hoy,
+        // incluso si ya comenzó. Si hay varias, priorizar las aún sin marcar.
+        var clasesHoy = elegibles.Where(s => s.Fecha == hoy).ToList();
+        var idsHoy = clasesHoy.Select(s => s.Id).ToArray();
+        var marcadasHoy = idsHoy.Length == 0 ? new List<Guid>() : await db.Asistencias.AsNoTracking()
+            .Where(a => a.BebeId == bebeId && idsHoy.Contains(a.SesionClaseId) && a.Estado != EstadoAsistencia.Pendiente)
+            .Select(a => a.SesionClaseId).ToListAsync(ct);
+        var paraRegistrar = clasesHoy.OrderBy(s => marcadasHoy.Contains(s.Id))
+            .ThenBy(s => s.HoraFin < ahora).ThenBy(s => s.HoraInicio).FirstOrDefault() ?? proxima;
+
+        static ProximaClaseLegajoDto? Mapear(SesionClase? sesion) => sesion is null ? null :
+            new ProximaClaseLegajoDto(sesion.TurnoId, sesion.Fecha, ConvertirDiaSemana(sesion.Fecha.DayOfWeek),
+                sesion.HoraInicio, sesion.HoraFin, sesion.Nivel.Nombre, sesion.Sector,
+                sesion.Profesores.OrderByDescending(p => p.EsPrincipal).Select(p => $"{p.Profesor.Nombre} {p.Profesor.Apellido}".Trim()).ToList())
+            { SesionClaseId = sesion.Id };
+
+        return (Mapear(proxima), Mapear(paraRegistrar));
     }
 
     private static DiaSemana ConvertirDiaSemana(DayOfWeek dia)

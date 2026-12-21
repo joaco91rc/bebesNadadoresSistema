@@ -58,7 +58,10 @@ public sealed record ProximaClaseLegajoDto(
     TimeOnly HoraFin,
     string Nivel,
     string? Sector,
-    IReadOnlyList<string> Profesores);
+    IReadOnlyList<string> Profesores)
+{
+    public Guid? SesionClaseId { get; init; }
+}
 
 
 public sealed record AptoMedicoLegajoDto(
@@ -159,6 +162,7 @@ public sealed record BebeLegajoDto(
     decimal PagadoMesActual,
     IReadOnlyList<PagoLegajoDto> Pagos)
 {
+    public ProximaClaseLegajoDto? ClaseParaRegistrarAsistencia { get; init; }
     public ProximaClaseLegajoDto? PrimeraClaseReservada { get; init; }
     public DateOnly? PrimeraClaseRealizada { get; init; }
     public bool TieneClaseRealizada { get; init; }

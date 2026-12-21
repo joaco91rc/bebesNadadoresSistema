@@ -1,0 +1,230 @@
+@page "/datos-facturacion/importar"
+@attribute [Authorize(Policy = PoliticasSistema.GestionCaja)]
+@using BebesNadadores.Web.Services.Facturas
+@using BebesNadadores.Infrastructure.Persistence
+@using BebesNadadores.Domain.Enums
+@using Microsoft.EntityFrameworkCore
+@using System.Security.Claims
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject AuthenticationStateProvider Auth
+@using static BebesNadadores.Web.Services.Facturas.ImportadorDatosFamilias
+
+<PageTitle>Importar datos de familias | Bebés Nadadores</PageTitle>
+<MudPaper Class="pa-4" Elevation="0" Outlined="true">
+    <MudText Typo="Typo.overline" Color="Color.Primary">FINANZAS · DATOS DE FACTURACIÓN</MudText>
+    <MudText Typo="Typo.h4">Importar datos de familias</MudText>
+    <MudText Class="my-3">Cargá los XLSX o CSV de los turnos. Se agrupan los nombres repetidos y se selecciona automáticamente a la madre con DNI/CUIL válido; si no está disponible, al padre. Podés cambiar el titular antes de guardar. Si ya importaste el lote, volvé a cargarlo: se reutiliza el titular y la identidad fiscal existentes. Los contactos ficticios «Sin nombre Legacy» se consolidan con el titular real.</MudText>
+    <MudButton Href="/datos-facturacion" Variant="Variant.Outlined" Size="Size.Small">Volver a datos fiscales</MudButton>
+    <MudButton Href="/datos-facturacion/pendientes" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="ml-2">Ver datos pendientes</MudButton>
+    <div class="my-4"><InputFile OnChange="CargarAsync" multiple accept=".xlsx,.csv" disabled="@ocupado" /></div>
+    @if (mensaje is not null) { <MudAlert Severity="Severity.Info" Class="mb-3">@mensaje</MudAlert> }
+    @if (ocupado) { <MudProgressLinear Indeterminate="true" Color="Color.Primary" /> }
+    @if (revisiones.Count>0)
+    {
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin:16px 0">
+            <strong>@revisiones.Count grupos de alumnos</strong> · <span>@revisiones.Count(r=>r.Coincidencias.Count==1) coincidencias únicas por nombre</span> · <span>@revisiones.Count(r=>r.PersonaIndice<0||r.SugerenciaComplementaria) sin sugerencia de planilla</span> · <span>@revisiones.Count(r=>r.Seleccionado) seleccionados</span> · <span>@revisiones.Count(r=>!r.Seleccionado&&!r.Guardado) pendientes</span> · <span>@revisiones.Count(r=>r.Guardado) guardados</span> · <span>@revisiones.Count(SinResponsables) legajos sin responsables</span> · <span>@revisiones.Count(EsComplementariaSeleccionable) recuperables sin sugerencia</span> · <span>@revisiones.Count(TieneLegacy) con contacto Legacy para regularizar</span>
+        </div>
+        <MudAlert Severity="Severity.Info" Class="mb-3">Se priorizan el correo y los teléfonos válidos de la planilla. Si faltan, se conservan los datos válidos del titular o se recuperan los del contacto de migración del mismo bebé. El titular sustituye al contacto principal ficticio; los responsables reales existentes no se eliminan. Las filas con contactos contradictorios quedan para revisión. Los registros históricos se conservan. No se envían correos desde esta pantalla.</MudAlert>
+        <div class="familias-confirmacion mb-3">
+            <label><input type="checkbox" @bind="confirmarDestinos" disabled="@ocupado" /> Confirmo que los correos familiares seleccionados son los destinos autorizados para recibir comprobantes. Habilitar los documentos fiscales del lote cuando exista un contacto principal autorizado y un correo válido (incluidos los documentos ya importados).</label>
+            <small>Sin confirmar, se consolidan los legajos, pero no se habilitan nuevos envíos fiscales. Se conserva la autorización de comunicaciones que ya tenía el contacto ficticio principal, si corresponde.</small>
+        </div>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <input class="familias-input" placeholder="Buscar alumno, DNI o turno" value="@buscar" @oninput="Buscar" />
+            <label><input type="checkbox" @bind="soloPendientes" @bind:after="ReiniciarPagina" /> Solo pendientes de revisión</label>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(ocupado||!revisiones.Any(r=>r.SugerenciaAutomatica&&!r.Seleccionado&&PuedeGuardar(r)))" OnClick="SeleccionarSugeridas">Seleccionar sugeridas</MudButton>
+            <label class="familias-grupo">
+                <input type="checkbox" checked="@ComplementariasMarcadas"
+                    disabled="@(ocupado||!revisiones.Any(EsComplementariaSeleccionable))"
+                    @onchange="AlternarComplementarias" />
+                Sumar sin titular sugerido (@revisiones.Count(EsComplementariaSeleccionable))
+            </label>
+            <MudButton Variant="Variant.Text" Disabled="@(ocupado||!revisiones.Any(r=>r.Seleccionado))" OnClick="DesmarcarTodas">Desmarcar todas</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(ocupado||!revisiones.Any(r=>r.Seleccionado))" OnClick="AplicarAsync">Guardar seleccionadas (@revisiones.Count(r=>r.Seleccionado))</MudButton>
+        </div>
+        <div class="familias-lista">
+            @foreach (var r in Visibles.Skip(pagina*20).Take(20))
+            {
+                <article class="familias-fila" @key="r">
+                    <div class="familias-head">
+                        <div>
+                            <strong>@r.Nombre</strong>
+                            <small>@string.Join(" · ",r.Filas.Select(f=>f.Turno).Distinct())</small>
+                            <small>@(r.BebeId!=Guid.Empty?"Alumno: "+alumnos.FirstOrDefault(a=>a.Id==r.BebeId)?.Nombre:"Sin coincidencia única")</small>
+                            @if(r.PersonaIndice>=0)
+                            {
+                                <small>Titular: @r.Nombres @r.Apellidos · @r.Relacion · @r.Documento</small>
+                                <small>Correo de planilla: @(string.IsNullOrWhiteSpace(r.Email)?"Sin correo sugerido":r.Email)</small>
+                                @if(TieneLegacy(r)){<small class="familias-legacy">Se regularizará el contacto Sin nombre Legacy del legajo al guardar.</small>}
+                                @if(r.SugerenciaComplementaria)
+                                {
+                                    <small>Sin sugerencia de planilla · @(r.Personas[r.PersonaIndice].Fuente)</small>
+                                }
+                            }
+                            else
+                            {
+                                <small>Sin titular sugerido · @r.Personas.Count titular(es) posibles</small>
+                            }
+                        </div>
+                        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+                            @if(!r.Guardado)
+                            {
+                                <label><input type="checkbox" @bind="r.Seleccionado" @bind:after="AjustarPagina" disabled="@(ocupado||!PuedeGuardar(r)||(!r.SugerenciaAutomatica&&!r.SugerenciaComplementaria&&!r.Seleccionado))" /> Importar</label>
+                            }
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@ocupado" OnClick="()=>Editar(r)">@(abierta==r?"Cerrar":(r.Guardado?"Ver":(r.Seleccionado?"Editar":"Revisar")))</MudButton>
+                        </div>
+                    </div>
+                    @if(SinResponsables(r))
+                    {
+                        <MudText Color="Color.Info" Typo="Typo.caption">Sin responsables cargados. @(r.Seleccionado?"Se agregará el titular al legajo y a datos fiscales al guardar.":"Completá la selección del titular para agregarlo.")</MudText>
+                    }
+                    @if(r.ConflictoContacto){<small style="color:var(--mud-palette-warning)">Hay contactos diferentes en las filas de la planilla. Revisá y confirmá el destino.</small>}
+                    @foreach(var aviso in r.Advertencias){<small style="color:var(--mud-palette-warning)">@aviso</small>}
+                    @if(r.Resultado is not null){<small>@r.Resultado</small>}
+                    @if(r.Guardado){<MudText Color="Color.Success" Typo="Typo.caption">Guardado</MudText>}
+                    else if(r.Seleccionado){<MudText Color="Color.Success" Typo="Typo.caption">Listo para importar</MudText>}
+                    else if(r.SugerenciaComplementaria){<MudText Color="Color.Info" Typo="Typo.caption">Disponible para sumar con el check de sin titular sugerido</MudText>}
+                    else if(!r.SugerenciaAutomatica){<MudText Color="Color.Warning" Typo="Typo.caption">Pendiente de revisión</MudText>}
+                    @if(abierta==r)
+                    {
+                        <fieldset disabled="@(ocupado||r.Guardado)" class="familias-form">
+                        <label>Alumno existente (no crea bebés)
+                            <select @bind="r.BebeId" @bind:after="()=>Invalidar(r)">
+                                <option value="@Guid.Empty">Elegí alumno</option>
+                                @foreach(var a in alumnos){<option value="@a.Id">@a.Nombre</option>}
+                            </select>
+                        </label>
+                        @if(alumnos.FirstOrDefault(a=>a.Id==r.BebeId) is { } elegido){<small>Correo principal actual: @(string.IsNullOrWhiteSpace(elegido.EmailPrincipal)?"Sin correo":elegido.EmailPrincipal)</small>}
+                        <label>Persona que paga / titular fiscal
+                            <select @bind="r.PersonaIndice" @bind:after="()=>ElegirPersona(r)">
+                                <option value="-1">Elegí un titular de la planilla</option>
+                                @for(int i=0;i<r.Personas.Count;i++){var p=r.Personas[i];<option value="@i">@p.Nombre · @p.Documento · @p.Relacion</option>}
+                            </select>
+                        </label>
+                        <div class="familias-grid">
+                            <label>Nombres<input @bind="r.Nombres" @bind:after="()=>Invalidar(r)" maxlength="100" /></label>
+                            <label>Apellidos<input @bind="r.Apellidos" @bind:after="()=>Invalidar(r)" maxlength="100" /></label>
+                            <label>DNI/CUIL<input @bind="r.Documento" @bind:after="()=>Invalidar(r)" maxlength="20" /></label>
+                            <label>Vínculo<select @bind="r.Relacion" @bind:after="()=>Invalidar(r)">@foreach(var relacion in Enum.GetValues<RelacionResponsable>()){<option value="@relacion">@relacion</option>}</select></label>
+                        </div>
+                        <label>Correo familiar / del titular (planilla tiene prioridad)
+                            <input @bind="r.Email" @bind:after="()=>Invalidar(r)" type="email" maxlength="200" />
+                        </label>
+                        <div class="familias-grid">
+                            <label>Teléfono (vacío: recuperar del legajo)
+                                <input @bind="r.Telefono" @bind:after="()=>Invalidar(r)" maxlength="50" type="tel" />
+                            </label>
+                            <label>WhatsApp (vacío: recuperar del legajo)
+                                <input @bind="r.WhatsApp" @bind:after="()=>Invalidar(r)" maxlength="50" type="tel" />
+                            </label>
+                        </div>
+                        @if(alumnos.FirstOrDefault(a=>a.Id==r.BebeId) is { } alumnoActual)
+                        {
+                            @foreach(var anterior in (alumnoActual.Responsables??[]).Where(x=>EsLegacySinNombre(x.Nombre,x.Documento)))
+                            {
+                                <small class="familias-legacy">Contacto de migración: teléfono @(anterior.Telefono??"") · WhatsApp @(anterior.WhatsApp??"") · correo @(anterior.Email??""). Se recupera lo que falte sin mantener el contacto ficticio.</small>
+                            }
+                        }
+                        <small>Correo(s) de la planilla: @string.Join(" · ",r.Filas.Select(f=>f.Mail+" "+f.MailMadre+" "+f.MailPadre).Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct())</small>
+                        <label><input type="checkbox" @bind="r.PrincipalContacto" /> Designar como contacto principal si no hay otro responsable real. El principal ficticio de migración se sustituye.</label>
+                        <label><input type="checkbox" @bind="r.PrincipalFiscal" /> Designar documento fiscal principal solo si no hay otro.</label>
+                        <label><input type="checkbox" @bind="r.Autorizar" /> Habilitar este documento fiscal si confirmaste los destinos del lote y el contacto principal está activo, autorizado y con correo válido.</label>
+                        <details><summary>Ver filas originales y posibles diferencias</summary>
+                            @foreach(var f in r.Filas){<small class="familias-fuente">@f.Fuente · @f.Turno · @f.Padre (@f.DniPadre) · @f.Madre (@f.DniMadre) · @f.Mail @f.MailMadre @f.MailPadre · @f.Telefono @f.TelefonoMadre @f.TelefonoPadre · @f.WhatsApp @f.WhatsAppMadre @f.WhatsAppPadre · @f.Otro</small>}
+                        </details>
+                        <label><input type="checkbox" @bind="r.Seleccionado" @bind:after="AjustarPagina" disabled="@(!PuedeGuardar(r))" /> Incluir esta fila en la importación.</label>
+                        </fieldset>
+                    }
+                </article>
+            }
+        </div>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-3">
+            <MudButton Disabled="@(pagina==0||ocupado)" OnClick="()=>pagina--">Anterior</MudButton>
+            <MudText> Página @(pagina+1) de @TotalPaginas · @Visibles.Count() grupos </MudText>
+            <MudButton Disabled="@(pagina+1>=TotalPaginas||ocupado)" OnClick="()=>pagina++">Siguiente</MudButton>
+        </MudStack>
+    }
+</MudPaper>
+<style>
+.familias-grupo{display:inline-flex;align-items:center;gap:7px;padding:8px 10px;border:1px solid var(--mud-palette-divider);border-radius:8px;font-size:.875rem;white-space:normal;cursor:pointer}.familias-grupo input{accent-color:var(--mud-palette-primary);width:16px;height:16px}.familias-lista{display:grid;gap:10px;margin-top:18px}.familias-fila{padding:16px;border:1px solid var(--mud-palette-divider);border-radius:12px}.familias-head{display:flex;justify-content:space-between;gap:12px;align-items:center}.familias-fila small{display:block;color:var(--mud-palette-text-secondary);margin-top:5px;overflow-wrap:anywhere}.familias-form{border:0;margin:12px 0 0;padding:12px 0 0;border-top:1px solid var(--mud-palette-divider);display:grid;gap:10px}.familias-form label{display:block;font-size:.9rem;font-weight:500}.familias-form input:not([type=checkbox]),.familias-form select,.familias-input{display:block;width:100%;min-height:38px;padding:8px;border:1px solid var(--mud-palette-divider);border-radius:8px;background:var(--mud-palette-surface);color:var(--mud-palette-text-primary)}.familias-input{width:min(380px,100%)}.familias-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.familias-fuente{padding:5px;border-bottom:1px solid var(--mud-palette-divider)}
+.familias-confirmacion{padding:12px;border:1px solid var(--mud-palette-divider);border-radius:10px;display:grid;gap:6px}.familias-confirmacion small{color:var(--mud-palette-text-secondary)}.familias-fila .familias-legacy{color:var(--mud-palette-info)}
+@@media(max-width:600px){.familias-grid{grid-template-columns:1fr}}
+</style>
+@code {
+    private List<Revision> revisiones=[];
+    private List<Alumno> alumnos=[];
+    private Revision? abierta;
+    private bool ocupado,soloPendientes,confirmarDestinos;
+    private string buscar="";
+    private string? mensaje;
+    private int pagina;
+    private IEnumerable<Revision> Visibles=>revisiones.Where(r=>(!soloPendientes||(!r.Seleccionado&&!r.Guardado))&& (string.IsNullOrWhiteSpace(buscar)||r.Nombre.Contains(buscar,StringComparison.OrdinalIgnoreCase)||r.Personas.Any(p=>p.Documento.Contains(buscar,StringComparison.OrdinalIgnoreCase))||r.Filas.Any(f=>f.Turno.Contains(buscar,StringComparison.OrdinalIgnoreCase))));
+    private int TotalPaginas=>Math.Max(1,(Visibles.Count()+19)/20);
+    private bool SinResponsables(Revision r)=>!r.Guardado&&r.BebeId!=Guid.Empty
+        &&alumnos.Any(a=>a.Id==r.BebeId&&a.CantidadResponsables==0);
+    private bool TieneLegacy(Revision r)=>!r.Guardado&&r.BebeId!=Guid.Empty
+        &&alumnos.Any(a=>a.Id==r.BebeId&&(a.Responsables??[]).Any(p=>EsLegacySinNombre(p.Nombre,p.Documento)));
+    private void ReiniciarPagina(){pagina=0;abierta=null;}
+    private void AjustarPagina(){pagina=Math.Min(pagina,TotalPaginas-1);if(soloPendientes&&abierta?.Seleccionado==true)abierta=null;}
+    private void Buscar(ChangeEventArgs e){buscar=e.Value?.ToString()??"";ReiniciarPagina();}
+    private void Editar(Revision r){abierta=abierta==r?null:r;}
+    private void Invalidar(Revision r){r.Seleccionado=false;r.SugerenciaAutomatica=false;r.SugerenciaComplementaria=false;r.Resultado=null;}
+    private bool ComplementariasMarcadas=>revisiones.Any(EsComplementariaSeleccionable)
+        &&revisiones.Where(EsComplementariaSeleccionable).All(r=>r.Seleccionado);
+    private void AlternarComplementarias(ChangeEventArgs e)
+    {
+        if(ocupado)return;
+        SeleccionarComplementarias(revisiones,e.Value is true);
+        ReiniciarPagina();
+    }
+    private void SeleccionarSugeridas()
+    {
+        foreach(var r in revisiones.Where(r=>r.SugerenciaAutomatica&&PuedeGuardar(r)))r.Seleccionado=true;
+        ReiniciarPagina();
+    }
+    private void DesmarcarTodas()
+    {
+        foreach(var r in revisiones)r.Seleccionado=false;
+        ReiniciarPagina();
+    }
+    private void ElegirPersona(Revision r)
+    {
+        Invalidar(r);
+        CargarPersona(r,r.PersonaIndice);
+    }
+    private async Task CargarAsync(InputFileChangeEventArgs e)
+    {
+        ocupado=true;mensaje=null;confirmarDestinos=false;
+        try
+        {
+            var filas=new List<Fila>();
+            foreach(var archivo in e.GetMultipleFiles(12))
+            {
+                using var ms=new MemoryStream();await using var stream=archivo.OpenReadStream(5*1024*1024);await stream.CopyToAsync(ms);
+                filas.AddRange(ImportadorDatosFamilias.Leer(ms.ToArray(),archivo.Name));
+            }
+            if(filas.Count>3000)throw new InvalidOperationException("Dividí los archivos en lotes de hasta 3.000 filas.");
+            alumnos=await AlumnosAsync(DbFactory);revisiones=Preparar(filas,alumnos);ReiniciarPagina();mensaje=$"Vista previa: {filas.Count} filas; {revisiones.Count(r=>r.Seleccionado)} alumnos listos para importar. No se guardaron cambios.";
+        }
+        catch(Exception ex){mensaje="No se pudo leer el lote: "+ex.Message;revisiones=[];}
+        finally{ocupado=false;}
+    }
+    private async Task AplicarAsync()
+    {
+        if(ocupado)return;ocupado=true;mensaje=null;
+        try
+        {
+            var auth=await Auth.GetAuthenticationStateAsync();if(!Guid.TryParse(auth.User.FindFirstValue(ClaimTypes.NameIdentifier),out var usuario))throw new InvalidOperationException("Usuario no identificado.");
+            int ok=0,errores=0;
+            foreach(var r in revisiones.Where(r=>r.Seleccionado).ToList())
+            {
+                try{r.Resultado=await ImportadorDatosFamilias.AplicarAsync(DbFactory,r,usuario,confirmarDestinos);r.Seleccionado=false;r.Guardado=true;ok++;}
+                catch(InvalidOperationException ex){r.Resultado=ex.Message;r.Seleccionado=false;r.SugerenciaAutomatica=false;r.SugerenciaComplementaria=false;errores++;}
+                catch(Exception){r.Resultado="No se pudo guardar esta fila. No se aplicaron sus cambios; revisar conflicto o base de datos.";r.Seleccionado=false;r.SugerenciaAutomatica=false;r.SugerenciaComplementaria=false;errores++;}
+            }
+            alumnos=await AlumnosAsync(DbFactory);ReiniciarPagina();mensaje=$"Guardados: {ok}. Para revisar: {errores}. No se enviaron correos. Actualizá Datos fiscales pendientes para consultar el padrón.";
+        }
+        catch(Exception ex){mensaje=ex.Message;}
+        finally{ocupado=false;}
+    }
+}

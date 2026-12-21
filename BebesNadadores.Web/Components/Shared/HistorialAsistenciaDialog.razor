@@ -1,0 +1,72 @@
+@using BebesNadadores.Application.Bebes.Dtos
+@using BebesNadadores.Domain.Common
+@using BebesNadadores.Infrastructure.Persistence
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+<div class="had-backdrop">
+    <section class="had-dialog" role="dialog" aria-modal="true" aria-label="Historial de asistencia" @onkeydown="TeclaAsync">
+        <MudFocusTrap Class="had-trap">
+            <header class="had-header">
+                <div>
+                    <h2>Historial de asistencia</h2>
+                    <p>@Nombre</p>
+                </div>
+                <button type="button" class="had-close" aria-label="Cerrar historial" title="Cerrar" @ref="_cerrar" @onclick="CerrarAsync">
+                    <MudIcon Icon="@Icons.Material.Filled.Close" />
+                </button>
+            </header>
+            <div class="had-body">
+                @if (_cargando)
+                {
+                    <div class="had-loading"><MudProgressCircular Indeterminate="true" Size="Size.Small" /> Consultando asistencias…</div>
+                }
+                else if (_error is not null)
+                {
+                    <p class="had-error" role="alert">@_error</p>
+                }
+                else
+                {
+                    <HistorialAsistenciaAlumno BebeId="BebeId" Asistencias="_asistencias" />
+                }
+            </div>
+            <footer class="had-footer">
+                <button type="button" class="had-button" @onclick="CerrarAsync">Cerrar</button>
+            </footer>
+        </MudFocusTrap>
+    </section>
+</div>
+
+@code {
+    [Parameter] public Guid BebeId { get; set; }
+    [Parameter] public string Nombre { get; set; } = "";
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    private ElementReference _cerrar;
+    private bool _cargando = true;
+    private string? _error;
+    private IReadOnlyList<AsistenciaLegajoDto> _asistencias = Array.Empty<AsistenciaLegajoDto>();
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var hoy = FechaArgentina.Hoy;
+            var desde = hoy.AddDays(-90);
+            await using var db = await DbFactory.CreateDbContextAsync();
+            // Solo lectura: no ejecutar la carga del legajo ni sus actualizaciones de recuperos.
+            _asistencias = await db.Asistencias.AsNoTracking()
+                .Where(x => x.BebeId == BebeId && x.SesionClase.Fecha >= desde && x.SesionClase.Fecha <= hoy)
+                .OrderByDescending(x => x.SesionClase.Fecha).ThenByDescending(x => x.SesionClase.HoraInicio)
+                .Select(x => new AsistenciaLegajoDto(x.Id, x.SesionClaseId, x.SesionClase.Fecha,
+                    x.SesionClase.HoraInicio, x.SesionClase.Nivel.Nombre, x.Estado, x.EsRecupero, x.Observaciones))
+                .ToListAsync();
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _cargando = false; }
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await _cerrar.FocusAsync();
+    }
+    private Task CerrarAsync() => OnCerrar.InvokeAsync();
+    private Task TeclaAsync(KeyboardEventArgs e) => e.Key == "Escape" ? CerrarAsync() : Task.CompletedTask;
+}

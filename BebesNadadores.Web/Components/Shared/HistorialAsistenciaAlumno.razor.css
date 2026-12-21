@@ -1,0 +1,43 @@
+.ha-content { display:grid; gap:16px; min-width:0; color:var(--mud-palette-text-primary); }
+.ha-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.ha-horarios { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; color:var(--mud-palette-text-secondary); }
+.ha-horarios strong { color:var(--mud-palette-text-primary); }
+.ha-horarios ::deep span { display:inline-flex; align-items:center; gap:5px; padding:5px 9px; border:1px solid var(--mud-palette-divider); border-radius:8px; background:var(--mud-palette-surface); }
+.ha-horarios ::deep svg { color:var(--mud-palette-primary); }
+.ha-class-link { display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:10px; background:var(--mud-palette-primary); color:var(--mud-palette-primary-text); text-decoration:none; line-height:1.35; }
+.ha-class-link div { display:grid; gap:3px; }
+.ha-class-link small { color:inherit; font-size:12px; }
+.ha-class-link:hover { filter:brightness(1.1); }
+.ha-class-link:focus-visible, .ha-filter select:focus-visible { outline:2px solid var(--mud-palette-primary); outline-offset:3px; }
+.ha-no-class { font-size:12px; color:var(--mud-palette-text-secondary); }
+.ha-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.ha-metric { padding:13px 15px; display:grid; gap:7px; border:1px solid var(--mud-palette-divider); border-radius:11px; background:var(--mud-palette-surface); }
+.ha-metric span { font-size:12px; font-weight:600; color:var(--mud-palette-text-secondary); }
+.ha-metric strong { font-size:25px; font-weight:800; line-height:1; color:var(--ha-status,var(--mud-palette-primary)); }
+.ha-present { --ha-status:var(--mud-palette-success); }
+.ha-notified { --ha-status:var(--mud-palette-warning); }
+.ha-absent { --ha-status:var(--mud-palette-error); }
+.ha-pending { --ha-status:var(--mud-palette-text-secondary); }
+.ha-filter { display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:10px; }
+.ha-filter label { display:grid; gap:5px; font-weight:600; font-size:12px; color:var(--mud-palette-text-secondary); }
+.ha-filter select { border:1px solid var(--mud-palette-lines-inputs); color:var(--mud-palette-text-primary); background:var(--mud-palette-surface); border-radius:8px; min-height:38px; padding:8px 12px; font:inherit; font-size:14px; min-width:210px; }
+.ha-count { color:var(--mud-palette-text-secondary); font-size:12px; padding-bottom:8px; }
+.ha-list { display:grid; gap:8px; }
+.ha-row { display:grid; grid-template-columns:54px minmax(0,1fr) auto; align-items:center; gap:13px; padding:12px; background:var(--mud-palette-surface); border:1px solid var(--mud-palette-divider); border-radius:11px; }
+.ha-date { width:54px; min-height:54px; border-radius:9px; display:grid; place-content:center; justify-items:center; background:color-mix(in srgb,var(--mud-palette-primary) 10%,var(--mud-palette-surface)); color:var(--mud-palette-primary); }
+.ha-date strong { font-size:21px; line-height:1.1; }
+.ha-date span { font-size:11px; font-weight:700; }
+.ha-detail { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.ha-detail strong { font-size:14px; }
+.ha-detail span,.ha-detail small { font-size:12px; color:var(--mud-palette-text-secondary); }
+.ha-detail .ha-recovery { color:var(--mud-palette-primary); }
+.ha-badge { display:inline-block; border-radius:7px; padding:5px 8px; font-weight:700; font-size:11px; color:var(--ha-status); background:color-mix(in srgb,var(--ha-status) 12%,transparent); border:1px solid color-mix(in srgb,var(--ha-status) 25%,transparent); text-align:center; }
+.ha-empty { display:flex; align-items:center; justify-content:center; gap:10px; padding:25px 12px; border:1px dashed var(--mud-palette-divider); color:var(--mud-palette-text-secondary); border-radius:10px; }
+@media(max-width:580px) {
+    .ha-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .ha-filter-input,.ha-filter select,.ha-class-link { width:100%; }
+    .ha-row { grid-template-columns:48px minmax(0,1fr); gap:8px; }
+    .ha-date { width:48px; }
+    .ha-badge { grid-column:2; justify-self:start; }
+    .ha-count { padding:0; }
+}

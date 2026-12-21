@@ -1,0 +1,52 @@
+@using BebesNadadores.Domain.Common
+@using BebesNadadores.Domain.Enums
+@using BebesNadadores.Infrastructure.Persistence
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+@if (_cargando)
+{
+    <span>Consultando horarios…</span>
+}
+else if (_error)
+{
+    <span>Horario no disponible</span>
+}
+else if (_horarios.Count==0)
+{
+    <span><MudIcon Icon="@Icons.Material.Filled.Schedule" Size="Size.Small" /> Sin horario fijo actual</span>
+}
+else
+{
+    @foreach(var horario in _horarios)
+    {
+        <span><MudIcon Icon="@Icons.Material.Filled.Schedule" Size="Size.Small" /> @TextoDia(horario.Dia) @horario.Hora.ToString("HH:mm")</span>
+    }
+}
+@code {
+    [Parameter] public Guid BebeId {get;set;}
+    private sealed record Horario(DiaSemana Dia,TimeOnly Hora);
+    private List<Horario> _horarios=[];
+    private bool _cargando=true,_error;
+    private Guid? _cargado;
+    private static string TextoDia(DiaSemana dia)=>dia switch {DiaSemana.Miercoles=>"Miércoles",DiaSemana.Sabado=>"Sábado",_=>dia.ToString()};
+    protected override async Task OnParametersSetAsync()
+    {
+        if(_cargado==BebeId)return;
+        var bebe=BebeId;_cargado=bebe;_cargando=true;_error=false;_horarios=[];
+        try
+        {
+            var hoy=FechaArgentina.Hoy;
+            await using var db=await DbFactory.CreateDbContextAsync();
+            var turnos=await db.InscripcionesTurnos.AsNoTracking().Where(t=>t.Inscripcion.BebeId==bebe
+                && t.Inscripcion.Estado==EstadoInscripcion.Activa && t.Inscripcion.FechaInicio<=hoy
+                && (!t.Inscripcion.FechaFin.HasValue||t.Inscripcion.FechaFin.Value>=hoy)
+                && t.Turno.Estado==EstadoTurno.Activo && t.Turno.VigenteDesde<=hoy
+                && (!t.Turno.VigenteHasta.HasValue||t.Turno.VigenteHasta.Value>=hoy))
+                .Select(t=>new {Dia=t.Turno.DiaSemana,Hora=t.Turno.HoraInicio}).Distinct().OrderBy(t=>t.Dia).ThenBy(t=>t.Hora).ToListAsync();
+            if(_cargado==bebe)_horarios=turnos.Select(t=>new Horario(t.Dia,t.Hora)).ToList();
+        }
+        catch { if(_cargado==bebe)_error=true; }
+        finally { if(_cargado==bebe)_cargando=false; }
+    }
+}

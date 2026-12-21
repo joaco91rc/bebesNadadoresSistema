@@ -12,6 +12,11 @@
 @inject IReservaVacanteCicloService ReservaService
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject AuthenticationStateProvider AuthenticationStateProvider
+@inject BebesNadadores.Web.Services.Comprobantes.EnlaceComprobantePagoService EnlacesComprobantes
+@inject BebesNadadores.Application.Comunicaciones.IWhatsAppService WhatsAppService
+@inject NavigationManager Navigation
+@inject Microsoft.JSInterop.IJSRuntime JS
+@using Microsoft.JSInterop
 
 <PageTitle>Reserva de vacantes | Bebés Nadadores</PageTitle>
 <div class="rv-page">
@@ -169,6 +174,7 @@
                     <a class="rv-icon-btn" href="@($"/pagos/comprobante/{reserva.PagoId.Value:D}")" title="Descargar comprobante PDF de reserva de vacante" aria-label="Descargar recibo PDF">
                         <MudIcon Icon="@Icons.Material.Filled.PictureAsPdf" Size="Size.Small" />
                     </a>
+                    <button type="button" class="rv-icon-btn" disabled="@_guardando" title="Compartir recibo por WhatsApp" aria-label="Compartir recibo por WhatsApp" @onclick="() => PrepararComprobanteReservaAsync(reserva.Id)"><MudIcon Icon="@Icons.Material.Filled.Send" Size="Size.Small" /></button>
                     <a class="rv-icon-btn" href="@($"/pagos?bebeId={reserva.BebeId}")" title="Ver pagos" aria-label="Ver pagos">
                         <MudIcon Icon="@Icons.Material.Filled.Payments" Size="Size.Small" />
                     </a>
@@ -425,7 +431,7 @@
     else {
         <div class="rv-form-grid"><div class="rv-modal-field">
         <label for="rv-ciclo">Ciclo lectivo futuro</label>
-        <select id="rv-ciclo" value="@_cicloId" @onchange="CambiarCicloReservaAsync">
+        <select id="rv-ciclo" value="@_cicloId" @onchange="CambiarCicloReservaAsync" disabled="@(_guardando || _cargandoDisponibilidad)">
             @foreach(var ciclo in _ciclos){<option value="@ciclo.Id">@ciclo.Anio · desde @ciclo.Desde.ToString("dd/MM/yyyy")</option>}
         </select>
         </div>
@@ -471,7 +477,7 @@
             </div>
         }
         <div class="rv-modal-field"><label for="rv-nivel">Nivel para el próximo ciclo</label>
-        <select id="rv-nivel" value="@_nivelReservaId" @onchange="CambiarNivelReserva">
+        <select id="rv-nivel" value="@_nivelReservaId" @onchange="CambiarNivelReserva" disabled="@(_guardando || _cargandoDisponibilidad)">
             <option value="">Elegí un nivel</option>
             @foreach (var nivel in _disponibilidad
                 .GroupBy(x => new { x.NivelId, x.Nivel, x.NivelOrden })
@@ -485,11 +491,10 @@
         </div><div class="rv-modal-field"><label for="rv-turno">Turno del ciclo a reservar</label>
         <select id="rv-turno" @bind="_turnoId" disabled="@(string.IsNullOrWhiteSpace(_nivelReservaId) || _cargandoDisponibilidad)">
             <option value="">@(string.IsNullOrWhiteSpace(_nivelReservaId) ? "Primero elegí un nivel" : "Elegí horario")</option>
-            @foreach(var turno in _turnos.Where(t => t.CicloId.ToString() == _cicloId
-                && t.NivelId.ToString() == _nivelReservaId)){
-                <option value="@turno.Id">
-                    @turno.Nombre · @TextoDia(turno.Dia) · @turno.Hora.ToString("HH:mm")
-                    (@(CuposLibres(turno.Id) > 0 ? $"{CuposLibres(turno.Id)} libres" : "COMPLETO"))
+            @foreach(var turno in _disponibilidad.Where(t => t.NivelId.ToString() == _nivelReservaId).OrderBy(t=>t.Dia).ThenBy(t=>t.Hora)){
+                <option value="@turno.TurnoId" disabled="@(turno.Disponibles <= 0)">
+                    @turno.Nivel · @TextoDia(turno.Dia) · @turno.Hora.ToString("HH:mm")
+                    (@(turno.Disponibles > 0 ? $"{turno.Disponibles} libres" : "COMPLETO"))
                 </option>
             }
         </select>
@@ -558,6 +563,27 @@
             </button>
         </div>
     }
+                </div>
+            </MudFocusTrap>
+        </section>
+    </div>
+}
+@if (_reciboReserva is not null)
+{
+    <div class="rv-modal-overlay">
+        <section class="rv-card rv-modal bn-simple-modal" role="dialog" aria-modal="true" aria-label="Compartir comprobante de reserva">
+            <MudFocusTrap>
+                <header class="rv-modal-header"><div><span class="rv-kicker">COBRO REGISTRADO</span><h2>Compartir comprobante de reserva</h2></div><button type="button" class="rv-icon-btn" aria-label="Cerrar" @onclick="CerrarReciboReserva"><MudIcon Icon="@Icons.Material.Filled.Close" /></button></header>
+                <div class="rv-modal-body">
+                    <p><strong>@_reciboReserva.Bebe</strong> · @_reciboReserva.Turno · Ciclo @_reciboReserva.Anio</p>
+                    <div class="rv-total">Importe cobrado <strong>@MonedaReserva(_reciboReserva.Importe)</strong></div>
+                    @if (_reciboError is not null) { <p class="rv-error" role="alert">@_reciboError</p> }
+                    @if (_reciboUrl is not null) { <p>Contacto: @_reciboContacto. Se abrirá WhatsApp con el enlace de descarga del PDF, válido por 30 días. Revisá el destinatario antes de enviar.</p> }
+                    <div class="rv-modal-actions">
+                        <button type="button" class="rv-btn ghost" @onclick="CerrarReciboReserva">Cerrar</button>
+                        <a class="rv-btn ghost" href="@($"/pagos/comprobante/{_reciboReserva.PagoId:D}")" target="_blank" rel="noopener">Ver PDF</a>
+                        <button type="button" class="rv-btn primary" disabled="@(_reciboUrl is null)" @onclick="EnviarReciboReservaAsync"><MudIcon Icon="@Icons.Material.Filled.Send" Size="Size.Small" /> Abrir WhatsApp</button>
+                    </div>
                 </div>
             </MudFocusTrap>
         </section>
@@ -854,6 +880,38 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
  .rv-page .rv-alta-basica h3:first-child { margin-top: 0; }
  </style>
 @code {
+    private ReservaVacanteItemDto? _reciboReserva;
+    private string? _reciboUrl, _reciboContacto, _reciboError;
+    private void CerrarReciboReserva() { _reciboReserva=null; _reciboUrl=null; _reciboError=null; }
+    private async Task PrepararComprobanteReservaAsync(Guid reservaId)
+    {
+        CerrarReciboReserva();
+        try
+        {
+            var reserva=(await ReservaService.ListarAsync()).FirstOrDefault(r=>r.Id==reservaId);
+            if (reserva?.PagoId is not Guid pagoId || reserva.Estado == EstadoReservaVacanteCiclo.Cancelada)
+                throw new InvalidOperationException("No hay un comprobante disponible para esta reserva.");
+            _reciboReserva=reserva;
+            await using var db=await DbFactory.CreateDbContextAsync();
+            var contactos=await db.BebesResponsables.AsNoTracking()
+                .Where(r=>r.BebeId==reserva.BebeId && r.EsContactoPrincipal && r.AutorizaComunicaciones && r.Responsable.Activo)
+                .Select(r=>new {r.Responsable.Nombre,r.Responsable.Apellido,r.Responsable.WhatsApp,r.Responsable.Telefono}).ToListAsync();
+            if(contactos.Count!=1) throw new InvalidOperationException("No hay un único contacto principal autorizado. Revisá la ficha del bebé.");
+            var c=contactos[0]; var numero=string.IsNullOrWhiteSpace(c.WhatsApp)?c.Telefono:c.WhatsApp;
+            if(WhatsAppService.CrearUrlChat(numero) is null) throw new InvalidOperationException("El contacto principal no tiene un WhatsApp válido. Podés descargar el PDF.");
+            var enlace=await EnlacesComprobantes.CrearEnlaceDescriptivoAsync(pagoId, Navigation.BaseUri);
+            _reciboContacto=$"{c.Nombre} {c.Apellido} · {numero}";
+            _reciboUrl=WhatsAppService.CrearUrl(numero,$"Hola, familia de {reserva.Bebe}. Confirmamos el pago de {MonedaReserva(reserva.Importe)} por la reserva del ciclo {reserva.Anio}.\n\nComprobante PDF (válido por 30 días): {enlace}\n\nMuchas gracias. Bebés Nadadores");
+        }
+        catch (Exception ex) { _reciboError=ex.Message; if (_reciboReserva is null) _error="El cobro no se modificó. " + ex.Message; }
+    }
+    private async Task EnviarReciboReservaAsync()
+    {
+        if (_reciboUrl is null) return;
+        try { await JS.InvokeVoidAsync("abrirWhatsAppBebesNadadores", _reciboUrl); }
+        catch { _reciboError="No se pudo abrir WhatsApp. Podés descargar el PDF o volver a intentar."; }
+    }
+
     private string _buscarReserva = "";
     private int _paginaReserva, _paginaPendiente;
     private int TotalPaginasPendientes => Math.Max(1, (ReservasPendientesPago.Count + 19) / 20);
@@ -992,7 +1050,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         _disponibilidad.FirstOrDefault(x => x.TurnoId == turnoId)?.Disponibles ?? 0;
 
     private bool _modalReserva;
-    private void AbrirNuevaReserva()
+    private async Task AbrirNuevaReserva()
     {
         if (_guardando) return;
         _bebeId = ""; _nivelReservaId = ""; _turnoId = ""; _cuentaId = "";
@@ -1004,6 +1062,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         _responsableNombre = _responsableApellido = _responsableDni = _responsableTelefono = _responsableEmail = "";
         _responsableRelacion = RelacionResponsable.Madre;
         _modalReserva = true;
+        await ActualizarDisponibilidadAsync();
     }
     private void CerrarNuevaReserva()
     {
@@ -1014,22 +1073,23 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     {
         if (args.Key == "Escape") CerrarNuevaReserva();
     }
-    private void ElegirTurno(Guid turnoId)
+    private async Task ElegirTurno(Guid turnoId)
     {
 
-        var turno = _turnos.FirstOrDefault(x => x.Id == turnoId && x.CicloId.ToString() == _cicloId);
-        if (turno is null) return;
-        AbrirNuevaReserva();
+        await AbrirNuevaReserva();
+        var turno = _disponibilidad.FirstOrDefault(x => x.TurnoId == turnoId && x.Disponibles > 0);
+        if (turno is null) { _error = "El horario cambió o ya no tiene vacantes. Elegí otro."; return; }
         _nivelReservaId = turno.NivelId.ToString();
         _turnoId = turnoId.ToString();
         _error = null;
     }
 
-    private void CambiarNivelReserva(ChangeEventArgs args)
+    private async Task CambiarNivelReserva(ChangeEventArgs args)
     {
         _nivelReservaId = args.Value?.ToString() ?? "";
         _turnoId = ""; // Evita conservar un turno de otro nivel.
         _error = null;
+        await ActualizarDisponibilidadAsync();
     }
 
     private async Task CambiarCicloReservaAsync(ChangeEventArgs args)
@@ -1085,7 +1145,8 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
             else if (!Guid.TryParse(_bebeId, out bebe)) throw new InvalidOperationException("Elegí un alumno.");
             if(!Guid.TryParse(_nivelReservaId,out var nivel)) throw new InvalidOperationException("Elegí el nivel que cursará el alumno.");
             if(!Guid.TryParse(_turnoId,out var turno)) throw new InvalidOperationException("Elegí un turno.");
-            if (!_turnos.Any(x => x.Id == turno && x.CicloId == ciclo && x.NivelId == nivel))
+            await ActualizarDisponibilidadAsync();
+            if (!_disponibilidad.Any(x => x.TurnoId == turno && x.NivelId == nivel && x.Disponibles > 0))
                 throw new InvalidOperationException("El horario seleccionado no corresponde al nivel y ciclo elegidos.");
             var auth=await AuthenticationStateProvider.GetAuthenticationStateAsync();
             if(!Guid.TryParse(auth.User.FindFirstValue(ClaimTypes.NameIdentifier),out var usuario))
@@ -1097,7 +1158,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
                 if (ControlCaja is null) throw new InvalidOperationException("No se pudo iniciar el control de caja.");
                 if (!await ControlCaja.VerificarCobroAsync()) return;
             }
-            await ReservaService.RegistrarAsync(new RegistrarReservaVacanteDto(
+            var reservaCreadaId = await ReservaService.RegistrarAsync(new RegistrarReservaVacanteDto(
                 bebe,ciclo,turno,_medioPago,cuenta,usuario,_modoReserva == "pagar",nuevo,importeNuevo));
             _mensaje = _modoReserva == "pagar"
                 ? "Lugar y pago registrados correctamente."
@@ -1107,6 +1168,8 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
             _vistaPrevia = null; _confirmarFormalizacion = false;
             _modalReserva = false;
             await CargarAsync();
+            if (_modoReserva == "pagar")
+                await PrepararComprobanteReservaAsync(reservaCreadaId);
         }catch(Exception ex){_error=ex.Message;}
         finally{_guardando=false;}
     }
@@ -1157,6 +1220,7 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
             CerrarAcciones();
             await CargarAsync();
             _mensaje = "Anticipo cobrado correctamente. El alumno conserva su lugar y ya tiene comprobante.";
+            await PrepararComprobanteReservaAsync(reservaId);
         }
         catch (Exception ex) { _error = ex.Message; }
         finally { _guardando = false; }

@@ -1,0 +1,20 @@
+.had-backdrop { position:fixed; inset:0; z-index:1450; background:rgba(3,18,30,.68); backdrop-filter:blur(3px); display:grid; place-items:center; padding:18px; overscroll-behavior:contain; }
+.had-dialog { width:min(850px,100%); max-height:calc(100dvh - 36px); min-width:0; display:flex; flex-direction:column; overflow:hidden; background:var(--mud-palette-background); color:var(--mud-palette-text-primary); border:1px solid var(--mud-palette-divider); border-radius:17px; box-shadow:0 24px 75px #0005; }
+.had-dialog ::deep .had-trap { display:flex; flex-direction:column; min-height:0; max-height:inherit; flex:1; }
+.had-header { padding:16px 22px; display:flex; justify-content:space-between; align-items:center; gap:12px; background:var(--mud-palette-surface); border-bottom:1px solid var(--mud-palette-divider); flex-shrink:0; }
+.had-header h2 { margin:0 0 3px; font-family:var(--bn-font-title,inherit); font-size:clamp(18px,2.2vw,24px); font-weight:800; }
+.had-header p { margin:0; font-size:14px; color:var(--mud-palette-text-secondary); overflow-wrap:anywhere; }
+.had-close,.had-button { display:flex; align-items:center; justify-content:center; background:var(--mud-palette-surface); color:var(--mud-palette-text-primary); border:1px solid var(--mud-palette-divider); border-radius:9px; cursor:pointer; font:inherit; font-weight:600; }
+.had-close { width:39px; height:39px; flex-shrink:0; }
+.had-button { padding:8px 16px; }
+.had-close:hover,.had-button:hover,.had-close:focus-visible,.had-button:focus-visible { border-color:var(--mud-palette-primary); color:var(--mud-palette-primary); }
+.had-body { padding:18px 22px; min-height:0; flex:1 1 auto; max-height:calc(100dvh - 190px); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--mud-palette-primary) 40%,transparent) transparent; }
+.had-footer { display:flex; justify-content:flex-end; padding:11px 22px; background:var(--mud-palette-surface); border-top:1px solid var(--mud-palette-divider); flex-shrink:0; }
+.had-loading { display:flex; align-items:center; gap:10px; color:var(--mud-palette-text-secondary); padding:15px 0; }
+.had-error { color:var(--mud-palette-error); }
+@media(max-width:580px) {
+    .had-backdrop { padding:8px; }
+    .had-dialog { max-height:calc(100dvh - 16px); border-radius:12px; }
+    .had-header,.had-body,.had-footer { padding:12px; }
+    .had-body { max-height:calc(100dvh - 156px); }
+}

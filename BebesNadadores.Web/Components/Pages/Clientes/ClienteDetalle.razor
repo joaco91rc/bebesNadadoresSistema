@@ -60,7 +60,7 @@ else if (!string.IsNullOrWhiteSpace(_error))
 }
 else if (_legajo is not null)
 {
-    <div class="legajo-page" inert="@(_consulta is not null)">
+    <div class="legajo-page" inert="@(_consulta is not null || _mostrarRestaurar)">
 
         @* =====================================================
            HEADER
@@ -97,6 +97,10 @@ else if (_legajo is not null)
                     @if (_puedeGestionar && _legajo.Estado == EstadoBebe.Activo)
                     {
                         <button class="hero-action-button danger" type="button" @onclick="() => _mostrarBaja = !_mostrarBaja"><MudIcon Icon="@Icons.Material.Filled.PersonOff" Size="Size.Small" /> Dar de baja</button>
+                    }
+                    @if (_puedeGestionar && _legajo.Estado == EstadoBebe.Baja)
+                    {
+                        <button class="hero-action-button" type="button" @onclick="() => _mostrarRestaurar = true"><MudIcon Icon="@Icons.Material.Filled.Restore" Size="Size.Small" /> Reactivar bebé</button>
                     }
                     <AuthorizeView Policy="@PoliticasSistema.GestionCaja">
                         <Authorized>
@@ -180,7 +184,7 @@ else if (_legajo is not null)
                                 ?? "Sin nivel asignado")
 
                         </span>
-
+                        <HorariosFijosAlumno @key="_legajo" BebeId="BebeId" />
 
                         <span>
 
@@ -624,6 +628,10 @@ else if (_legajo is not null)
                                 </button>
                             </Authorized>
                         </AuthorizeView>
+                        <button type="button" class="card-link" @onclick="() => AbrirAsistenciasConAviso()">
+                            Ausencias con aviso (@_legajo.AsistenciaResumen.AusentesConAviso en 90 días)
+                            <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" />
+                        </button>
                     </article>
 
                 </div>
@@ -1188,6 +1196,12 @@ else if (_legajo is not null)
                         </div>
                     </div>
                 }
+                @if (_puedeGestionar && _legajo.Estado == EstadoBebe.Activo)
+                {
+                    <div class="profile-deactivate-actions" style="margin-bottom:12px">
+                        <button class="hero-action-button" type="button" @onclick="() => _mostrarRestaurar = true"><MudIcon Icon="@Icons.Material.Filled.Restore" Size="Size.Small" /> Recuperar inscripción anterior</button>
+                    </div>
+                }
                 @if (_legajo.InscripcionActual is null)
                 {
                     <div class="large-empty">
@@ -1269,7 +1283,8 @@ else if (_legajo is not null)
 
                 @if (_puedeGestionar && _legajo.InscripcionActual is { } inscripcionBeca)
                 {
-                    <BecaInscripcionPanel @key="inscripcionBeca.Id" InscripcionId="inscripcionBeca.Id" BebeId="BebeId" />
+                    <DescuentoInscripcionPanel @key="(inscripcionBeca.Id, 1)" InscripcionId="inscripcionBeca.Id" BebeId="BebeId" />
+                    <BecaInscripcionPanel @key="(inscripcionBeca.Id, 2)" InscripcionId="inscripcionBeca.Id" BebeId="BebeId" />
                 }
 
                     <div class="schedule-section">
@@ -1499,128 +1514,8 @@ else if (_legajo is not null)
                     @switch (_consulta)
                     {
                         case TabLegajo.Asistencia:
-                            <section class="tab-section">
-
-                <div class="tab-heading">
-
-                    <div>
-                        <span class="section-eyebrow">
-                            ÚLTIMOS 90 DÍAS
-                        </span>
-
-                        <h2>
-                            Historial de asistencia
-                        </h2>
-                    </div>
-
-                </div>
-
-
-                <div class="attendance-summary-grid">
-
-                    <article>
-                        <span>Asistencia</span>
-                        <strong>
-                            @_legajo.AsistenciaResumen.PorcentajeAsistencia%
-                        </strong>
-                    </article>
-
-                    <article class="present">
-                        <span>Presentes</span>
-                        <strong>
-                            @_legajo.AsistenciaResumen.Presentes
-                        </strong>
-                    </article>
-
-                    <article class="notified">
-                        <span>Con aviso</span>
-                        <strong>
-                            @_legajo.AsistenciaResumen.AusentesConAviso
-                        </strong>
-                    </article>
-
-                    <article class="absent">
-                        <span>Ausentes</span>
-                        <strong>
-                            @_legajo.AsistenciaResumen.Ausentes
-                        </strong>
-                    </article>
-
-                </div>
-
-
-                <div class="profile-attendance-filter">
-                    <label for="profile-attendance-state">Estado</label>
-                    <select id="profile-attendance-state" @bind="_estadoConsultaAsistencia">
-                        <option value="">Todos los estados</option>
-                        @foreach (var estado in Enum.GetValues<EstadoAsistencia>())
-                        {
-                            <option value="@estado.ToString()">@EstadoAsistenciaTexto(estado)</option>
-                        }
-                    </select>
-                </div>
-                <div class="history-list">
-                    @if (!AsistenciasConsulta.Any()) { <p>No hay asistencias para el filtro seleccionado en los últimos 90 días.</p> }
-
-                    @foreach (var asistencia in AsistenciasConsulta)
-                    {
-                        <article class="history-row">
-
-                            <div class="history-date">
-
-                                <strong>
-                                    @asistencia.Fecha.Day.ToString("00")
-                                </strong>
-
-                                <span>
-                                    @(asistencia.Fecha
-                                        .ToString("MMM", Cultura)
-                                        .TrimEnd('.')
-                                        .ToUpperInvariant())
-                                </span>
-
-                            </div>
-
-
-                            <div class="history-main">
-
-                                <strong>
-                                    @asistencia.Nivel
-                                </strong>
-
-                                <span>
-                                    @asistencia.HoraInicio.ToString("HH:mm")
-                                    @(asistencia.EsRecupero
-                                        ? " · Asistencia por recupero"
-                                        : "")
-                                </span>
-
-                                @if (!string.IsNullOrWhiteSpace(
-                                    asistencia.Observaciones))
-                                {
-                                    <small>
-                                        @asistencia.Observaciones
-                                    </small>
-                                }
-
-                            </div>
-
-
-                            <span class="attendance-history-status
-                                @EstadoAsistenciaCss(
-                                      asistencia.Estado)">
-
-                                @EstadoAsistenciaTexto(
-                                    asistencia.Estado)
-
-                            </span>
-
-                        </article>
-                    }
-
-                </div>
-
-            </section>
+                            <HistorialAsistenciaAlumno @key="(BebeId, _filtroInicialAsistencia)" BebeId="BebeId" Asistencias="_legajo.Asistencias"
+                                FiltroInicial="_filtroInicialAsistencia" MostrarAccesoClase="_puedeGestionar" ClaseParaRegistrar="_legajo.ClaseParaRegistrarAsistencia" />
                             break;
                         case TabLegajo.Recuperos:
                             <AuthorizeView Policy="@PoliticasSistema.GestionAdministrativa">
@@ -1868,11 +1763,28 @@ else if (_legajo is not null)
 }
 
 
+@if (_mostrarRestaurar && _legajo is { } restaurar)
+{
+    <RestaurarInscripcionDialog @key="BebeId" BebeId="BebeId" Nombre="@restaurar.NombreCompleto" EstaActivo="@(restaurar.Estado == EstadoBebe.Activo)"
+        OnCerrar="() => _mostrarRestaurar = false" OnGuardado="RestauracionGuardadaAsync" />
+}
+
 @code {
+    private bool _mostrarRestaurar;
+    private async Task RestauracionGuardadaAsync()
+    {
+        _mostrarRestaurar = false;
+        _tab = TabLegajo.Inscripcion;
+        await CargarAsync();
+    }
+
     private TabLegajo? _consulta;
-    private string _estadoConsultaAsistencia = "";
-    private IEnumerable<AsistenciaLegajoDto> AsistenciasConsulta => (_legajo?.Asistencias ?? Array.Empty<AsistenciaLegajoDto>())
-        .Where(x => string.IsNullOrEmpty(_estadoConsultaAsistencia) || x.Estado.ToString() == _estadoConsultaAsistencia);
+    private EstadoAsistencia? _filtroInicialAsistencia;
+    private void AbrirAsistenciasConAviso()
+    {
+        AbrirConsulta(TabLegajo.Asistencia);
+        _filtroInicialAsistencia = EstadoAsistencia.AusenteConAviso;
+    }
     private BebesNadadores.Web.Components.Pages.Finanzas.Pagos? _pagosConsulta;
     private BebesNadadores.Web.Components.Pages.Recuperos.Recuperos? _recuperosConsulta;
     private BebesNadadores.Web.Components.Pages.Asistencia.AusenciasSinAviso? _ausenciasConsulta;
@@ -1892,7 +1804,7 @@ else if (_legajo is not null)
         _pagosConsulta = null;
         _recuperosConsulta = null;
         _ausenciasConsulta = null;
-        _estadoConsultaAsistencia = "";
+        _filtroInicialAsistencia = null;
         _consulta = consulta;
         _enfocarConsulta = true;
     }
@@ -2123,6 +2035,7 @@ else if (_legajo is not null)
         else if (string.Equals(TabInicial, "pagos", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Pagos);
         else if (string.Equals(TabInicial, "ausencias", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Ausencias);
         _mostrarBaja = false;
+        _mostrarRestaurar = false;
         await CargarAsync();
     }
 
@@ -2302,46 +2215,6 @@ else if (_legajo is not null)
     }
 
 
-    private static string EstadoAsistenciaCss(
-        EstadoAsistencia estado)
-    {
-        return estado switch
-        {
-            EstadoAsistencia.Presente =>
-                "present",
-
-            EstadoAsistencia.AusenteConAviso =>
-                "notified",
-
-            EstadoAsistencia.Ausente =>
-                "absent",
-
-            _ =>
-                "pending"
-        };
-    }
-
-
-    private static string EstadoAsistenciaTexto(
-        EstadoAsistencia estado)
-    {
-        return estado switch
-        {
-            EstadoAsistencia.Presente =>
-                "PRESENTE",
-
-            EstadoAsistencia.AusenteConAviso =>
-                "CON AVISO",
-
-            EstadoAsistencia.Ausente =>
-                "AUSENTE",
-
-            _ =>
-                "PENDIENTE"
-        };
-    }
-
-
     private static string EstadoRecuperoCss(
         EstadoRecuperacion estado)
     {
@@ -2406,7 +2279,7 @@ else if (_legajo is not null)
             return;
 
         Navigation.NavigateTo(
-            $"/asistencia?sesionId={sesionId}");
+            $"/asistencia?sesionId={sesionId}&bebeId={BebeId}");
     }
 
     private void GestionarInscripcion()
