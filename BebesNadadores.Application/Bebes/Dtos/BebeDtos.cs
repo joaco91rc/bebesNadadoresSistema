@@ -1,4 +1,5 @@
 using BebesNadadores.Domain.Enums;
+using BebesNadadores.Application.Cuotas;
 
 namespace BebesNadadores.Application.Bebes.Dtos;
 
@@ -103,7 +104,14 @@ public string? MotivoDescuento { get; set; }
 public Guid? SesionInicialId { get; set; }
 
 // La inscripción puede guardarse con cuota pendiente y sin registrar cobro.
+// Mantener la bandera anterior para clientes que todavía no envían el nuevo modo.
 public bool RegistrarPagoInicial { get; set; } = false;
+public ModalidadPagoInicial? ModoPagoInicial { get; set; }
+public decimal? ImportePagoParcial { get; set; }
+// El modo explícito prevalece sobre la bandera anterior.
+public bool DebeRegistrarPagoInicial => ModoPagoInicial.HasValue
+    ? ModoPagoInicial.Value != ModalidadPagoInicial.Pendiente
+    : RegistrarPagoInicial;
 // null mantiene sugerencia de la fecha, true media cuota, false completa.
 public bool? CobrarMediaCuotaPrimerMes { get; set; }
 public MedioPago MedioPagoInicial { get; set; } = MedioPago.Transferencia;

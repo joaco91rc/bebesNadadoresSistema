@@ -1207,129 +1207,105 @@
 
 @if (PlanSeleccionado?.PrecioMensual is decimal precioPagoInicial)
 {
-    /*
-     * Misma regla que el servidor (ReglasCuota):
-     * cuota completa -> se cobra el 50 %; media cuota -> se cobra entera.
-     */
-    var mediaCuota = _form.CobrarMediaCuotaPrimerMes
-        ?? ReglasCuota.EsInicioAMitadDeMes(_form.FechaInicioInscripcion);
+    var totalPrimeraCuota = CalcularPrimeraCuotaAlta(precioPagoInicial);
+    var cobroValido = IntentarCalcularCobroInicial(totalPrimeraCuota, out var importePagoInicial, out var errorCobroInicial);
 
-    var totalPrimeraCuota = mediaCuota
-        ? Math.Round(CalcularTotal(precioPagoInicial) * 0.50m, 2, MidpointRounding.AwayFromZero)
-        : CalcularTotal(precioPagoInicial);
-
-    var importePagoInicial =
-        mediaCuota
-            ? totalPrimeraCuota
-            : Math.Round(
-                totalPrimeraCuota * 0.50m,
-                2,
-                MidpointRounding.AwayFromZero);
-
-    var saldoPosterior =
-        totalPrimeraCuota -
-        importePagoInicial;
-
-    <div class="discount-summary initial-payment-summary">
-        <div class="form-field">
-            <label>Tarifa del primer mes (la elige la administrativa)</label>
-            <select @bind="_form.CobrarMediaCuotaPrimerMes">
-                <option value="">Sugerida: @(ReglasCuota.EsInicioAMitadDeMes(_form.FechaInicioInscripcion) ? "Media tarifa" : "Tarifa completa")</option>
-                <option value="false">Tarifa completa</option>
-                <option value="true">Media tarifa (50%)</option>
-            </select>
+    <div class="discount-summary alta-pago-inicial">
+        <div class="alta-cobro-heading">
+            <h3>Primera cuota y cobro inicial</h3>
         </div>
-        <div>
-            <span>@(mediaCuota ? "Media cuota" : "Cuota completa")</span>
-            <strong>@FormatearPrecio(totalPrimeraCuota)</strong>
+        <div class="alta-cobro-grid">
+            <div class="form-field">
+                <label for="alta-tarifa-primera">Tarifa del primer mes</label>
+                <select id="alta-tarifa-primera" @bind="_form.CobrarMediaCuotaPrimerMes" disabled="@_guardando">
+                    <option value="">Sugerida: @(ReglasCuota.EsInicioAMitadDeMes(_form.FechaInicioInscripcion) ? "Media tarifa" : "Tarifa completa")</option>
+                    <option value="false">Tarifa completa</option>
+                    <option value="true">Media tarifa (50%)</option>
+                </select>
+            </div>
+            <div class="form-field">
+                <label for="alta-modo-cobro">¿Cómo paga la familia?</label>
+                <select id="alta-modo-cobro" @bind="_form.ModoPagoInicial" @bind:after="CambiarModoPagoInicial" disabled="@_guardando">
+                    <option value="@ModalidadPagoInicial.Total">Pagar la totalidad</option>
+                    <option value="@ModalidadPagoInicial.Parcial">Realizar un pago parcial</option>
+                    <option value="@ModalidadPagoInicial.Pendiente">Pagar más adelante</option>
+                </select>
+            </div>
+            @if (_form.ModoPagoInicial == ModalidadPagoInicial.Parcial)
+            {
+                <div class="form-field full">
+                    <label for="alta-importe-parcial">Importe que recibe ahora ($) *</label>
+                    <input id="alta-importe-parcial" type="number" min="0.01" step="0.01"
+                           max="@(Math.Max(0m, totalPrimeraCuota - 0.01m).ToString(System.Globalization.CultureInfo.InvariantCulture))"
+                           @bind="_form.ImportePagoParcial" disabled="@_guardando" />
+                    <small class="field-hint">El resto quedará pendiente en la cuenta corriente del bebé.</small>
+                </div>
+            }
         </div>
 
-        <div class="form-field">
-            <label class="initial-payment-choice">
-                <input type="checkbox" @bind="_form.RegistrarPagoInicial" />
-                Registrar un pago en este momento (opcional)
-            </label>
-            <small class="field-hint">Sin pago: se guarda la inscripción y la primera cuota queda pendiente en Pagos.</small>
-        </div>
-        @if (_form.RegistrarPagoInicial)
+        @if (!cobroValido)
         {
+            <p class="alta-cobro-error" role="alert">@errorCobroInicial</p>
+        }
+
+        <div class="alta-cobro-totales" aria-live="polite">
             <div>
-                <span>Pago inicial</span>
-                <strong>@FormatearPrecio(importePagoInicial)</strong>
+                <span>@(MediaCuotaInicial ? "Media cuota" : "Cuota completa")</span>
+                <strong>@FormatearPagoInicial(totalPrimeraCuota)</strong>
+            </div>
+            <div class="alta-cobro-ahora">
+                <span>A cobrar ahora</span>
+                <strong>@(cobroValido ? FormatearPagoInicial(importePagoInicial) : "—")</strong>
+            </div>
+            <div class="@(cobroValido && totalPrimeraCuota - importePagoInicial == 0m ? "alta-cobro-sin-saldo" : "")">
+                <span>Saldo pendiente</span>
+                <strong>@(cobroValido ? FormatearPagoInicial(totalPrimeraCuota - importePagoInicial) : "—")</strong>
+            </div>
+        </div>
+
+        @if (_form.DebeRegistrarPagoInicial)
+        {
+            <div class="alta-cobro-grid">
+                <div class="form-field">
+                    <label for="alta-medio-pago">Medio del pago inicial</label>
+                    <select id="alta-medio-pago" @bind="_form.MedioPagoInicial" disabled="@_guardando">
+                        @foreach (var medio in Enum.GetValues<MedioPago>())
+                        {
+                            <option value="@medio">@ObtenerMedioPagoTexto(medio)</option>
+                        }
+                    </select>
+                </div>
+                @if (_form.MedioPagoInicial.RequiereCuentaBancaria())
+                {
+                    <div class="form-field">
+                        <label for="alta-cuenta-pago">Cuenta que recibió el pago *</label>
+                        <select id="alta-cuenta-pago" @bind="_form.CuentaBancariaId" disabled="@_guardando">
+                            <option value="">Seleccionar cuenta...</option>
+                            @foreach (var cuenta in _cuentasBancarias)
+                            {
+                                <option value="@cuenta.Id">
+                                    @cuenta.Banco · @cuenta.Nombre
+                                    @if (!string.IsNullOrWhiteSpace(cuenta.Alias))
+                                    {
+                                        @($" · {cuenta.Alias}")
+                                    }
+                                </option>
+                            }
+                        </select>
+                    </div>
+                }
+                else if (_form.MedioPagoInicial.IngresaACaja())
+                {
+                    <small class="field-hint full">Se registra en la caja del día. La caja tiene que estar abierta.</small>
+                }
             </div>
         }
-
-        <div>
-            <span>@(_form.RegistrarPagoInicial ? "Saldo posterior" : "Cuota pendiente de pago")</span>
-            <strong>@FormatearPrecio(_form.RegistrarPagoInicial ? saldoPosterior : totalPrimeraCuota)</strong>
-        </div>
-
-        @if (_form.RegistrarPagoInicial)
+        else
         {
-        <div class="form-field">
-            <label>
-                Medio del pago inicial
-            </label>
-
-            <select @bind="_form.MedioPagoInicial">
-
-                @foreach (var medio in
-                    Enum.GetValues<MedioPago>())
-                {
-                    <option value="@medio">
-                        @ObtenerMedioPagoTexto(medio)
-                    </option>
-                }
-
-            </select>
-            @if (_form.MedioPagoInicial.RequiereCuentaBancaria())
-{
-    <div class="form-field">
-
-        <label>
-            Cuenta que recibió el pago *
-        </label>
-
-        <select @bind="_form.CuentaBancariaId">
-
-            <option value="">
-                Seleccionar cuenta...
-            </option>
-
-            @foreach (var cuenta in
-                _cuentasBancarias)
-            {
-                <option value="@cuenta.Id">
-
-                    @cuenta.Banco
-                    ·
-                    @cuenta.Nombre
-
-                    @if (!string.IsNullOrWhiteSpace(
-                        cuenta.Alias))
-                    {
-                        @($" · {cuenta.Alias}")
-                    }
-
-                </option>
-            }
-
-        </select>
-
-    </div>
-}
-else if (_form.MedioPagoInicial.IngresaACaja())
-{
-    <small class="field-hint">
-        Se registra en la caja del día. La caja tiene que estar abierta.
-    </small>
-}
-        </div>
+            <small class="field-hint">Se guarda la inscripción con la primera cuota pendiente, sin registrar un cobro.</small>
         }
-
     </div>
 }
-
 
 <p class="capacity-note">El cupo configurado es informativo. Verificá la ocupación antes de confirmar.</p>
 

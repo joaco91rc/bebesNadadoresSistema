@@ -121,11 +121,11 @@ public sealed class BebeService(
         // fallar al final (ej.: caja cerrada).
         // =========================================================
 
-        if (dto.RegistrarPagoInicial && dto.MedioPagoInicial.IngresaACaja())
+        if (dto.DebeRegistrarPagoInicial && dto.MedioPagoInicial.IngresaACaja())
         {
             await RegistradorCobros.ObtenerCajaAbiertaHoyAsync(db, ct);
         }
-        else if (dto.RegistrarPagoInicial && dto.MedioPagoInicial.RequiereCuentaBancaria()
+        else if (dto.DebeRegistrarPagoInicial && dto.MedioPagoInicial.RequiereCuentaBancaria()
             && !dto.CuentaBancariaId.HasValue)
         {
             throw new InvalidOperationException(
@@ -306,27 +306,13 @@ public sealed class BebeService(
         var inicioAMitadDeMes = ReglasCuota.EsInicioAMitadDeMes(dto.FechaInicioInscripcion);
         var cobrarMediaCuota = dto.CobrarMediaCuotaPrimerMes ?? inicioAMitadDeMes;
 
-        var importePrimeraCuota = cobrarMediaCuota
-            ? Math.Round(importeMensual * 0.50m, 2, MidpointRounding.AwayFromZero)
-            : importeMensual;
+        var importePrimeraCuota = ReglasPagoInicial.CalcularPrimeraCuota(importeMensual, cobrarMediaCuota);
 
-        if (importePrimeraCuota <= 0)
-        {
-            throw new InvalidOperationException(
-                "El importe final de la primera cuota debe ser mayor a cero."
-            );
-        }
-
-        // =========================================================
-        // PAGO INICIAL
-        //
-        // Cuota completa: se cobra el 50 % para confirmar.
-        // Media cuota: se cobra completa en el alta.
-        // =========================================================
-
-        var importePagoInicial = cobrarMediaCuota
-            ? importePrimeraCuota
-            : Math.Round(importePrimeraCuota * 0.50m, 2, MidpointRounding.AwayFromZero);
+        // La tarifa del primer mes define la deuda; la modalidad de cobro define
+        // cuánto dinero entra ahora. Se valida antes de crear ficha o inscripción.
+        var importePagoInicial = ReglasPagoInicial.CalcularImporteCobro(
+            importePrimeraCuota, cobrarMediaCuota, dto.ModoPagoInicial,
+            dto.ImportePagoParcial, dto.RegistrarPagoInicial);
 
         // =========================================================
         // HORARIO HABITUAL
@@ -735,14 +721,14 @@ public sealed class BebeService(
         db.Cuotas.Add(cuota);
 
         // =========================================================
-        // PAGO INICIAL 50 %
+        // PAGO INICIAL (TOTAL, PARCIAL O PENDIENTE)
         //
         // Se registra con el mismo componente que usa la pantalla
         // de Pagos: efectivo -> caja del día, transferencia /
         // tarjeta / Mercado Pago -> cuenta bancaria.
         // =========================================================
 
-        if (dto.RegistrarPagoInicial)
+        if (importePagoInicial > 0m)
         {
             await registradorCobros.RegistrarAsync(
             db,
@@ -755,9 +741,7 @@ public sealed class BebeService(
                     ? dto.CuentaBancariaId
                     : null,
                 ReferenciaExterna: null,
-                Observaciones: cobrarMediaCuota
-                    ? "Pago inicial de inscripción - media cuota elegida por administración."
-                    : "Pago inicial de inscripción - 50% de la primera cuota.",
+                Observaciones: $"Pago inicial de inscripción - {(importePagoInicial == importePrimeraCuota ? "pago total" : "pago parcial")} de {(cobrarMediaCuota ? "la media cuota" : "la primera cuota")}.",
                 CuotasAImputar: [cuota],
                 DetalleMovimiento: $"Pago inicial - {bebe.Nombre} {bebe.Apellido}",
                 UsuarioId: null),

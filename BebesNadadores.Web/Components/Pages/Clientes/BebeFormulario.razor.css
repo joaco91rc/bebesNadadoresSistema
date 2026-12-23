@@ -2325,3 +2325,57 @@
 .welcome-modal {width:min(540px,100%);padding:28px;border-radius:18px;background:var(--mud-palette-surface,#0d2c41);color:var(--mud-palette-text-primary,#fff);border:1px solid #4292b5;box-shadow:0 20px 60px #0005;}
 .welcome-actions{display:flex;gap:12px;flex-wrap:wrap;margin:20px 0;}
 .welcome-actions a{text-decoration:none;}
+
+
+/* Alta normal: distinguir el importe de la primera cuota del cobro efectivo. */
+.discount-summary.alta-pago-inicial {
+    grid-template-columns:minmax(0,1fr);
+    gap:14px;
+    padding:16px;
+    border-radius:13px;
+    background:color-mix(in srgb,var(--mud-palette-surface) 96%,var(--mud-palette-primary) 4%);
+}
+.alta-pago-inicial .alta-cobro-heading h3 {
+    margin:0;
+    color:var(--mud-palette-text-primary);
+    font-family:var(--bn-font-title);
+    font-size:1rem;
+    font-weight:750;
+}
+.discount-summary.alta-pago-inicial > .alta-cobro-grid {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:12px;
+    align-items:start;
+}
+.alta-pago-inicial .alta-cobro-grid > .full { grid-column:1 / -1; }
+.discount-summary.alta-pago-inicial > .alta-cobro-totales {
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:8px;
+}
+.alta-cobro-totales > div {
+    min-width:0;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    gap:6px;
+    padding:12px;
+    min-height:72px;
+    border:1px solid var(--mud-palette-divider);
+    border-radius:10px;
+    background:var(--mud-palette-surface);
+}
+.alta-cobro-totales > div > strong { font-size:clamp(.92rem,1.3vw,1.15rem); overflow-wrap:anywhere; }
+.alta-cobro-totales > .alta-cobro-ahora {
+    border-color:var(--mud-palette-primary);
+    background:color-mix(in srgb,var(--mud-palette-surface) 90%,var(--mud-palette-primary) 10%);
+}
+.alta-cobro-totales > .alta-cobro-ahora > strong { color:var(--mud-palette-primary); }
+.alta-cobro-totales > .alta-cobro-sin-saldo > strong { color:var(--mud-palette-success); }
+.alta-cobro-error { color:var(--mud-palette-error); font-size:.85rem; margin:0; }
+@media (max-width:700px) {
+    .discount-summary.alta-pago-inicial > .alta-cobro-grid { grid-template-columns:minmax(0,1fr); }
+    .discount-summary.alta-pago-inicial > .alta-cobro-totales { grid-template-columns:minmax(0,1fr); }
+    .alta-cobro-totales > div { flex-direction:row; justify-content:space-between; align-items:center; min-height:0; }
+}

@@ -431,7 +431,7 @@
 @if (_modalReserva)
 {
     <div class="rv-modal-overlay" @onclick="CerrarNuevaReserva">
-        <section class="rv-card rv-modal bn-simple-modal" role="dialog" aria-modal="true" aria-labelledby="rv-modal-title" @onclick:stopPropagation="true" @onkeydown="TeclaModal">
+        <section class="rv-card rv-modal bn-simple-modal rv-reserva-modal @(_nuevoBebe ? "rv-modal-wide" : "")" role="dialog" aria-modal="true" aria-labelledby="rv-modal-title" @onclick:stopPropagation="true" @onkeydown="TeclaModal">
             <MudFocusTrap>
                 <header class="rv-modal-header">
                     <div><span class="rv-kicker">INSCRIPCIONES · PRÓXIMO CICLO</span><h2 id="rv-modal-title">Nueva reserva</h2><p>Elegí el alumno, el horario y la forma de cobro.</p></div>
@@ -453,7 +453,9 @@
                 <option value="existente">Bebé ya registrado</option>
                 <option value="nuevo">Bebé nuevo · alta básica</option>
             </select>
-        </div>
+        </div></div>
+        <div class="rv-reservation-layout">
+        <div class="rv-reservation-student">
         @if (!_nuevoBebe)
         {
         <div class="rv-alumno-autocomplete rv-modal-field">
@@ -469,8 +471,8 @@
         {
             <div class="rv-alta-basica">
                 <h3>Datos básicos del bebé</h3>
-                <p class="rv-note">Se crea la ficha y la reserva juntas. No se inscribe al bebé en el ciclo actual ni se generan cuotas o clases de diciembre.</p>
-                <div class="rv-form-grid">
+                <p class="rv-note">Se crea la ficha y se reserva el lugar para el próximo ciclo, sin generar cuotas ni clases del ciclo actual.</p>
+                <div class="rv-form-grid rv-family-grid">
                     <div class="rv-modal-field"><label>Nombre *</label><input maxlength="100" @bind="_nuevoNombre" /></div>
                     <div class="rv-modal-field"><label>Apellido *</label><input maxlength="100" @bind="_nuevoApellido" /></div>
                     <div class="rv-modal-field"><label>Fecha de nacimiento *</label><BnNullableDatePicker @bind-Value="_nuevoNacimiento" MaxDate="@BebesNadadores.Domain.Common.FechaArgentina.Hoy" Disabled="@_guardando" /></div>
@@ -478,7 +480,7 @@
                     <div class="rv-modal-field"><label>Sexo</label><select @bind="_nuevoSexo">@foreach (var sexo in Enum.GetValues<Sexo>()) { <option value="@sexo">@sexo</option> }</select></div>
                 </div>
                 <h3>Responsable principal</h3>
-                <div class="rv-form-grid">
+                <div class="rv-form-grid rv-family-grid">
                     <div class="rv-modal-field"><label>Nombre *</label><input maxlength="100" @bind="_responsableNombre" /></div>
                     <div class="rv-modal-field"><label>Apellido *</label><input maxlength="100" @bind="_responsableApellido" /></div>
                     <div class="rv-modal-field"><label>DNI (opcional)</label><input maxlength="20" @bind="_responsableDni" /></div>
@@ -488,6 +490,7 @@
                 </div>
             </div>
         }
+        <div class="rv-form-grid rv-schedule-grid">
         <div class="rv-modal-field"><label for="rv-nivel">Nivel para el próximo ciclo</label>
         <select id="rv-nivel" value="@_nivelReservaId" @onchange="CambiarNivelReserva" disabled="@(_guardando || _cargandoDisponibilidad)">
             <option value="">Elegí un nivel</option>
@@ -499,7 +502,10 @@
                 <option value="@nivel.NivelId">@nivel.Nivel</option>
             }
         </select>
-        <p class="rv-note">Elegí el nivel que cursará el próximo año, aunque hoy asista a otro nivel.</p>
+        @if (!_nuevoBebe)
+        {
+            <p class="rv-note">Seleccioná el nivel del próximo ciclo.</p>
+        }
         </div><div class="rv-modal-field"><label for="rv-turno">Turno del ciclo a reservar</label>
         <select id="rv-turno" @bind="_turnoId" @bind:after="RestablecerSobrecupo" disabled="@(string.IsNullOrWhiteSpace(_nivelReservaId) || _cargandoDisponibilidad)">
             <option value="">@(string.IsNullOrWhiteSpace(_nivelReservaId) ? "Primero elegí un nivel" : "Elegí horario")</option>
@@ -512,21 +518,20 @@
         </select>
         </div></div>
         <a class="rv-dispo-shortcut" href="#disponibilidad-vacantes" @onclick="CerrarNuevaReserva">Ver disponibilidad completa de vacantes</a>
-        @if (Guid.TryParse(_turnoId, out _))
+        @if (TurnoSeleccionado is { } elegido && elegido.Disponibles == 0)
         {
-            @if (TurnoSeleccionado is { } elegido && elegido.Disponibles == 0)
-            {
-                <div class="rv-pending-note">
-                    <strong>Horario completo · @elegido.Ocupados de @elegido.CupoTotal ocupados</strong>
-                    <label class="rv-check"><input type="checkbox" @bind="_aceptaSobrecupo" disabled="@_guardando" /> Autorizar una vacante adicional (@(elegido.Ocupados + 1)/@elegido.CupoTotal)</label>
-                    <p>El cupo configurado no cambia. El alumno quedará reservado en este horario.</p>
-                </div>
-            }
-            else
-            {
-                <p class="rv-selected">Horario seleccionado. Elegí si se cobra ahora o más adelante.</p>
-            }
+            <div class="rv-pending-note">
+                <strong>Horario completo · @elegido.Ocupados de @elegido.CupoTotal ocupados</strong>
+                <label class="rv-check"><input type="checkbox" @bind="_aceptaSobrecupo" disabled="@_guardando" /> Autorizar una vacante adicional (@(elegido.Ocupados + 1)/@elegido.CupoTotal)</label>
+                <p>El cupo configurado no cambia.</p>
+            </div>
         }
+        </div>
+        <div class="rv-reservation-payment">
+            @if (_nuevoBebe)
+            {
+                <h3 class="rv-payment-heading">Cobro de la reserva</h3>
+            }
         <div class="rv-modal-field rv-payment-mode"><label for="rv-modo">¿Cuándo paga la familia?</label>
         <select id="rv-modo" @bind="_modoReserva">
             <option value="pagar">Paga ahora · Registrar reserva y cobro</option>
@@ -559,7 +564,7 @@
                                 <input id="rv-descuento-valor" type="number" min="0.01" step="0.01" @bind="_valorDescuento" disabled="@_guardando" />
                             </div>
                         </div>
-                        <p class="rv-note">El importe con descuento se cobra ahora (o queda pendiente) y se guarda como descuento mensual de la próxima inscripción.</p>
+                        <p class="rv-note">Se conserva como descuento mensual de la próxima inscripción.</p>
                     }
                     else
                     {
@@ -576,7 +581,7 @@
                         }
                     }
                 }
-                <p class="rv-note">El alumno nuevo no abona la seña de renovación de $40.000. Este importe se aplicará a la primera cuota del ciclo seleccionado.</p>
+                <p class="rv-note">El ingreso nuevo no abona la seña de $40.000; el pago se aplica a la primera cuota.</p>
             </div>
         }
         @if (_modoReserva == "pagar")
@@ -588,7 +593,7 @@
                 }
             </select></div>
             @if(_medioPago.RequiereCuentaBancaria()){
-                <div class="rv-modal-field"><label for="rv-cuenta">Cuenta bancaria que recibió el dinero</label>
+                <div class="rv-modal-field"><label for="rv-cuenta">Cuenta bancaria dinero recibido</label>
                 <select id="rv-cuenta" @bind="_cuentaId"><option value="">Seleccioná cuenta</option>
                     @foreach(var cuenta in _cuentas){
                         <option value="@cuenta.Id">@cuenta.Nombre</option>
@@ -596,8 +601,7 @@
                 </select></div>
             }
             </div>
-            <p class="rv-note">Se registrará el importe indicado en Pagos y en Caja/Banco.
-            El pago se aplicará únicamente a la primera cuota del ciclo.</p>
+            <p class="rv-note">Se registra en Pagos y Caja/Banco, a cuenta de la primera cuota del ciclo.</p>
         }
         else
         {
@@ -607,6 +611,9 @@
                 ni se emite comprobante. Podrás cobrar desde el listado de pendientes.</p>
             </div>
         }
+        </div>
+        </div>
+        <div class="rv-reservation-footer">
         <div class="rv-total">@(_modoReserva == "pagar" ? (EsIngresoNuevoReserva ? "Total a cobrar · Primera cuota" : "Total a cobrar · Reserva") : "Importe previsto · Sin cobrar")
             <strong>@MonedaReserva(ImporteReservaActual)</strong></div>
         <div class="rv-modal-actions">
@@ -614,6 +621,7 @@
             <button type="button" class="rv-btn primary" disabled="@(_guardando || _cargandoDisponibilidad)" @onclick="RegistrarAsync">
                 @(_guardando ? "Registrando..." : _modoReserva == "pagar" ? "Registrar reserva y pago" : "Guardar lugar sin cobrar")
             </button>
+        </div>
         </div>
     }
                 </div>
@@ -934,6 +942,61 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
  .rv-page .rv-alta-basica { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--rv-border); border-radius: 14px; padding: 16px; background: var(--rv-tint); }
  .rv-page .rv-alta-basica h3 { margin: 12px 0; }
  .rv-page .rv-alta-basica h3:first-child { margin-top: 0; }
+
+/* Nueva reserva: redistribuir el alta de bebé en escritorio sin alterar el modal de comprobante. */
+.rv-page .rv-reserva-modal { box-sizing:border-box; }
+.rv-page .rv-reserva-modal.rv-modal-wide { width:min(100%, 1320px); }
+.rv-page .rv-reservation-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:0; }
+.rv-page .rv-reservation-student, .rv-page .rv-reservation-payment { min-width:0; }
+.rv-page .rv-reserva-modal .rv-alta-basica { margin-top:14px; }
+.rv-page .rv-reserva-modal .rv-schedule-grid { margin-top:4px; }
+.rv-page .rv-reserva-modal .rv-modal-body { padding-bottom:0; }
+.rv-page .rv-reservation-footer { padding:4px 0 18px; }
+.rv-page .rv-reserva-modal .rv-modal-body .rv-total { margin:0; }
+.rv-page .rv-modal-wide .rv-modal-header {
+    position:sticky; top:0; z-index:3; background:var(--rv-surface);
+    padding:15px 24px;
+}
+.rv-page .rv-modal-wide .rv-reservation-layout { gap:16px; margin-top:14px; }
+.rv-page .rv-modal-wide .rv-alta-basica { margin:0; padding:14px; }
+.rv-page .rv-modal-wide .rv-alta-basica h3 { font-size:.98rem; margin:14px 0 3px; }
+.rv-page .rv-modal-wide .rv-alta-basica h3:first-child { margin-top:0; }
+.rv-page .rv-modal-wide .rv-alta-basica > .rv-note { margin:4px 0 8px; }
+.rv-page .rv-modal-wide .rv-modal-field > label:not(.rv-check) { margin:9px 0 5px; }
+.rv-page .rv-modal-wide .rv-modal-field > input:not([type=checkbox]),
+.rv-page .rv-modal-wide .rv-modal-field > select {
+    box-sizing:border-box; min-height:40px; padding:7px 10px;
+}
+.rv-page .rv-modal-wide .rv-family-grid { gap:0 11px; }
+.rv-page .rv-modal-wide .rv-reservation-payment {
+    border:1px solid var(--rv-border); border-radius:14px; padding:14px; align-self:start;
+}
+.rv-page .rv-modal-wide .rv-payment-heading { margin:0 0 5px; font-size:.98rem; }
+.rv-page .rv-modal-wide .rv-ingreso-cobro { margin:12px 0 4px; padding:12px; }
+.rv-page .rv-modal-wide .rv-reservation-footer {
+    position:sticky; bottom:0; z-index:3; background:var(--rv-surface);
+    margin:12px -24px 0; padding:12px 24px;
+    border-top:1px solid var(--rv-border);
+}
+.rv-page .rv-modal-wide .rv-reservation-footer .rv-total { min-width:0; }
+.rv-page .rv-modal-wide .rv-reservation-footer .rv-modal-actions { padding-top:0; }
+.rv-page .rv-modal-wide .rv-reservation-footer .rv-btn { min-height:44px; }
+@@media(min-width:1080px) {
+    .rv-page .rv-modal-wide .rv-reservation-layout {
+        grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); align-items:start;
+    }
+    .rv-page .rv-modal-wide .rv-family-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .rv-page .rv-modal-wide .rv-reservation-footer {
+        display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+        gap:16px; align-items:center;
+    }
+}
+@@media(max-width:600px) {
+    .rv-page .rv-modal-wide .rv-modal-header { padding:12px 16px; }
+    .rv-page .rv-modal-wide .rv-reservation-footer { position:static; margin:12px -16px 0; padding:12px 16px; }
+    .rv-page .rv-modal-wide .rv-reservation-footer .rv-modal-actions { padding-top:10px; }
+    .rv-page .rv-modal-wide .rv-reservation-footer .rv-total { padding:10px; }
+}
  </style>
 @code {
     private ReservaVacanteItemDto? _reciboReserva;

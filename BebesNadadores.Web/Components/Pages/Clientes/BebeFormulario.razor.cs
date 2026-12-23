@@ -1,4 +1,5 @@
 using BebesNadadores.Application.Bancos;
+using BebesNadadores.Application.Cuotas;
 using BebesNadadores.Application.Bancos.Dtos;
 using BebesNadadores.Application.Bebes;
 using BebesNadadores.Application.Bebes.Dtos;
@@ -349,6 +350,7 @@ public partial class BebeFormulario : ComponentBase
 
             MedioPagoPreferido = MedioPago.Transferencia,
 
+            ModoPagoInicial = ModalidadPagoInicial.Pendiente,
             MedioPagoInicial = MedioPago.Transferencia,
 
             CuentaBancariaId = null,
@@ -907,7 +909,19 @@ public partial class BebeFormulario : ComponentBase
             // PAGO INICIAL
             // =====================================================
 
-            if (_form.RegistrarPagoInicial && _form.MedioPagoInicial.RequiereCuentaBancaria())
+            if (PlanSeleccionado.PrecioMensual is not decimal tarifaInicial)
+            {
+                _error = "El plan no tiene una tarifa vigente para la fecha de inicio.";
+                return;
+            }
+
+            if (!IntentarCalcularCobroInicial(CalcularPrimeraCuotaAlta(tarifaInicial), out _, out var errorCobroInicial))
+            {
+                _error = errorCobroInicial;
+                return;
+            }
+
+            if (_form.DebeRegistrarPagoInicial && _form.MedioPagoInicial.RequiereCuentaBancaria())
             {
                 if (!_form.CuentaBancariaId.HasValue)
                 {
@@ -942,7 +956,7 @@ public partial class BebeFormulario : ComponentBase
             }
             else
             {
-                if (_form.RegistrarPagoInicial && _form.MedioPagoInicial.IngresaACaja())
+                if (_form.DebeRegistrarPagoInicial && _form.MedioPagoInicial.IngresaACaja())
                 {
                     if (ControlCaja is null) throw new InvalidOperationException("No se pudo iniciar el control de caja.");
                     if (!await ControlCaja.VerificarCobroAsync()) return;
@@ -1097,27 +1111,45 @@ public partial class BebeFormulario : ComponentBase
         }
     }
 
-    protected decimal CalcularDescuento(decimal precio)
+    protected decimal CalcularDescuento(decimal precio) =>
+        ReglasCuota.CalcularDescuento(precio, _form.TipoDescuento, _form.ValorDescuento);
+
+    protected decimal CalcularTotal(decimal precio) =>
+        ReglasCuota.CalcularImporteMensual(precio, _form.TipoDescuento, _form.ValorDescuento);
+
+    private bool MediaCuotaInicial => _form.CobrarMediaCuotaPrimerMes
+        ?? ReglasCuota.EsInicioAMitadDeMes(_form.FechaInicioInscripcion);
+
+    private decimal CalcularPrimeraCuotaAlta(decimal tarifa) =>
+        ReglasPagoInicial.CalcularPrimeraCuota(CalcularTotal(tarifa), MediaCuotaInicial);
+
+    private bool IntentarCalcularCobroInicial(decimal cuota, out decimal importe, out string? error)
     {
-        if (!_form.TipoDescuento.HasValue || !_form.ValorDescuento.HasValue)
+        try
         {
-            return 0;
+            importe = ReglasPagoInicial.CalcularImporteCobro(cuota, MediaCuotaInicial,
+                _form.ModoPagoInicial, _form.ImportePagoParcial, _form.RegistrarPagoInicial);
+            error = null;
+            return true;
         }
-
-        var valor = Math.Max(0, _form.ValorDescuento.Value);
-
-        return _form.TipoDescuento.Value switch
+        catch (InvalidOperationException ex)
         {
-            TipoDescuento.Porcentaje => Math.Min(precio, precio * valor / 100m),
-
-            TipoDescuento.MontoFijo => Math.Min(precio, valor),
-
-            _ => 0,
-        };
+            importe = 0m;
+            error = ex.Message;
+            return false;
+        }
     }
 
-    protected decimal CalcularTotal(decimal precio)
+    private void CambiarModoPagoInicial()
     {
-        return Math.Max(0, precio - CalcularDescuento(precio));
+        if (_form.ModoPagoInicial != ModalidadPagoInicial.Parcial)
+            _form.ImportePagoParcial = null;
+        if (!_form.DebeRegistrarPagoInicial)
+            _form.CuentaBancariaId = null;
+
+        _form.RegistrarPagoInicial = _form.DebeRegistrarPagoInicial;
     }
+
+    private static string FormatearPagoInicial(decimal valor) =>
+        valor.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("es-AR"));
 }
