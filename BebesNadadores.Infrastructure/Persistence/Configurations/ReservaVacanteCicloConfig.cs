@@ -11,6 +11,7 @@ public sealed class ReservaVacanteCicloConfig : IEntityTypeConfiguration<Reserva
         e.ToTable("ReservasVacantesCiclo");
         e.HasKey(x => x.Id);
         e.Property(x => x.Importe).HasPrecision(18, 2).IsRequired();
+        e.Property(x => x.ValorDescuento).HasPrecision(18, 2);
         // Mantiene la regla existente de una reserva por bebé y ciclo.
         // Si una reserva impaga se cancela, se puede reactivar la misma fila.
         e.HasIndex(x => new { x.BebeId, x.CicloLectivoId }).IsUnique();

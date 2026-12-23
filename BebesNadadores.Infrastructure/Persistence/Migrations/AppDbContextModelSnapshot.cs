@@ -2005,6 +2005,13 @@ namespace BebesNadadores.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("PagoId")
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("TipoDescuento")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("ValorDescuento")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<Guid>("TurnoId")
                         .HasColumnType("uuid");
 

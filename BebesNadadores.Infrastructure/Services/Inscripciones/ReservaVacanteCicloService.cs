@@ -103,6 +103,29 @@ public sealed class ReservaVacanteCicloService(
         return salida;
     }
 
+    public async Task<decimal?> ObtenerTarifaIngresoAsync(Guid cicloLectivoId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var ciclo = await db.CiclosLectivos.AsNoTracking().FirstOrDefaultAsync(x => x.Id == cicloLectivoId, ct)
+            ?? throw new InvalidOperationException("El ciclo lectivo no existe.");
+        return await TarifaIngresoAsync(db, ciclo.FechaInicio, ct);
+    }
+
+    // Mismo plan que la formalización y mismo período que el generador mensual.
+    private static async Task<decimal?> TarifaIngresoAsync(AppDbContext db, DateOnly inicio, CancellationToken ct)
+    {
+        var planes = await db.Planes.AsNoTracking().Where(x => x.Activo && x.VecesPorSemana == 1)
+            .Select(x => x.Id).ToListAsync(ct);
+        if (planes.Count != 1) return null;
+        var planId = planes[0];
+        var periodo = new DateOnly(inicio.Year, inicio.Month, 1);
+        return await db.TarifasPlan.AsNoTracking()
+            .Where(x => x.PlanId == planId && x.VigenciaDesde <= periodo
+                && (!x.VigenciaHasta.HasValue || x.VigenciaHasta.Value >= periodo))
+            .OrderByDescending(x => x.VigenciaDesde)
+            .Select(x => (decimal?)x.PrecioMensual).FirstOrDefaultAsync(ct);
+    }
+
     public async Task<Guid> RegistrarAsync(RegistrarReservaVacanteDto datos, CancellationToken ct = default)
     {
         if (datos.UsuarioId == Guid.Empty) throw new InvalidOperationException("No se identificó el usuario que registra la reserva.");
@@ -142,9 +165,18 @@ public sealed class ReservaVacanteCicloService(
             !await TieneInscripcionAnteriorAsync(db, bebe.Id, ciclo.FechaInicio, ct);
         if (!ingresoNuevo && datos.ImporteNuevoIngreso.HasValue)
             throw new InvalidOperationException("La renovación conserva el importe fijo de reserva.");
-        var importe = ImportesReservaVacante.Validar(ingresoNuevo
-            ? datos.ImporteNuevoIngreso ?? ImportesReservaVacante.IngresoNuevo
-            : ImportesReservaVacante.Renovacion);
+        var importe = ImportesReservaVacante.Renovacion;
+        if (ingresoNuevo)
+        {
+            var tarifa = await TarifaIngresoAsync(db, ciclo.FechaInicio, ct)
+                ?? throw new InvalidOperationException("Configurá la tarifa vigente al inicio del ciclo para el único plan activo de una vez por semana.");
+            var cuota = ImportesReservaVacante.CalcularIngreso(tarifa, datos.TipoDescuento, datos.ValorDescuento);
+            if (datos.TipoDescuento.HasValue && datos.ImporteNuevoIngreso.HasValue)
+                throw new InvalidOperationException("Con descuento por hermano se cobra la cuota mensual calculada, no un importe manual.");
+            importe = ImportesReservaVacante.Validar(datos.ImporteNuevoIngreso ?? cuota);
+        }
+        else if (datos.TipoDescuento.HasValue || datos.ValorDescuento.HasValue)
+            throw new InvalidOperationException("El descuento de este formulario corresponde a ingresos nuevos.");
 
         Guid? pagoId = null;
         if (datos.CobrarAhora)
@@ -169,6 +201,8 @@ public sealed class ReservaVacanteCicloService(
         reserva.TurnoId = turno.Id;
         reserva.PagoId = pagoId;
         reserva.Importe = importe;
+        reserva.TipoDescuento = datos.TipoDescuento;
+        reserva.ValorDescuento = datos.ValorDescuento;
         reserva.Estado = EstadoReservaVacanteCiclo.Confirmada;
         reserva.FechaReservaUtc = DateTimeOffset.UtcNow;
         if (anterior is null)
@@ -239,7 +273,7 @@ public sealed class ReservaVacanteCicloService(
             responsable = new Responsable
             {
                 Id = Guid.NewGuid(), Nombre = nombreResp, Apellido = apellidoResp, Dni = dniResp,
-                Telefono = telefono, WhatsApp = telefono, Email = email, Activo = true,
+                Telefono = telefono, WhatsApp = BebesNadadores.Infrastructure.Services.Comunicaciones.WhatsAppService.NormalizarParaGuardar(telefono), Email = email, Activo = true,
                 CreadoPorUsuarioId = usuarioId
             };
             db.Responsables.Add(responsable);
@@ -362,7 +396,8 @@ public sealed class ReservaVacanteCicloService(
             $"{x.Bebe.Nombre} {x.Bebe.Apellido}".Trim(), x.CicloLectivo.Anio,
             x.TurnoId, x.Turno.Nombre, x.Importe, x.Estado, x.FechaReservaUtc, x.PagoId,
             x.InscripcionId, x.FechaFormalizacionUtc, x.Pago?.FechaUtc,
-            !primeras.TryGetValue(x.BebeId, out var inicio) || inicio >= x.CicloLectivo.FechaInicio)).ToList();
+            !primeras.TryGetValue(x.BebeId, out var inicio) || inicio >= x.CicloLectivo.FechaInicio,
+            x.TipoDescuento, x.ValorDescuento)).ToList();
     }
 
 
@@ -445,6 +480,9 @@ public sealed class ReservaVacanteCicloService(
                 Estado = EstadoInscripcion.Activa,
                 MedioPagoPreferido = anteriores.OrderByDescending(x => x.FechaInicio)
                     .FirstOrDefault()?.MedioPagoPreferido ?? reserva.Pago!.MedioPago,
+                TipoDescuento = reserva.TipoDescuento,
+                ValorDescuento = reserva.ValorDescuento,
+                MotivoDescuento = reserva.TipoDescuento.HasValue ? "Descuento por hermano" : null,
                 Observaciones = $"Ciclo {datos.Ciclo.Anio}. Asociada desde reserva de vacante {reserva.Id}.",
                 CreadoPorUsuarioId = usuarioId
             };

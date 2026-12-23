@@ -1614,7 +1614,7 @@ public sealed class BebeService(
 
             Telefono = Normalizar(dto.Telefono) ?? string.Empty,
 
-            WhatsApp = Normalizar(dto.WhatsApp) ?? string.Empty,
+            WhatsApp = BebesNadadores.Infrastructure.Services.Comunicaciones.WhatsAppService.NormalizarParaGuardar(dto.WhatsApp),
 
             Email = Normalizar(dto.Email) ?? string.Empty,
 
@@ -1639,7 +1639,7 @@ public sealed class BebeService(
 
         responsable.Telefono = Normalizar(dto.Telefono) ?? string.Empty;
 
-        responsable.WhatsApp = Normalizar(dto.WhatsApp) ?? string.Empty;
+        responsable.WhatsApp = BebesNadadores.Infrastructure.Services.Comunicaciones.WhatsAppService.NormalizarParaGuardar(dto.WhatsApp);
 
         responsable.Email = Normalizar(dto.Email) ?? string.Empty;
 

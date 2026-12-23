@@ -134,100 +134,60 @@ private static string CodificarUtf8(
     // NORMALIZAR NÚMERO
     // =========================================================
 
-    private static string NormalizarNumeroArgentina(
-        string telefono)
+    /// <summary>
+    /// Número internacional sin separadores para WhatsApp. Quita el 0 interurbano
+    /// y el 15 de telefonía móvil argentina, únicamente donde corresponde.
+    /// Los números locales sin característica quedan para revisión.
+    /// </summary>
+    public static string NormalizarNumeroArgentina(string? telefono)
     {
-        var numero =
-            new string(
-                telefono
-                    .Where(char.IsDigit)
-                    .ToArray());
-
-
-        if (string.IsNullOrWhiteSpace(
-            numero))
-        {
+        if (string.IsNullOrWhiteSpace(telefono)) return string.Empty;
+        var original = telefono.Trim();
+        if (original.Any(c => !char.IsAsciiDigit(c) && !char.IsWhiteSpace(c)
+            && c != '+' && c != '(' && c != ')' && c != '-' && c != '.'))
             return string.Empty;
-        }
+        if (original.Skip(1).Contains('+')) return string.Empty;
+        var numero = new string(original.Where(char.IsAsciiDigit).ToArray());
+        var internacional = original.StartsWith("+") || numero.StartsWith("00");
+        if (numero.StartsWith("00")) numero = numero[2..];
 
+        if (internacional && !numero.StartsWith("54"))
+            return numero.Length is >= 8 and <= 15 && numero[0] != '0'
+                ? numero : string.Empty;
 
-        /*
-         * Ejemplos admitidos:
-         *
-         * 2215551234
-         * 02215551234
-         * 542215551234
-         * 5492215551234
-         * +54 9 221 555-1234
-         */
-
-
-        // ---------------------------------------------
-        // QUITAR 00 INTERNACIONAL
-        // ---------------------------------------------
-
-        if (numero.StartsWith(
-            "00"))
+        if (numero.StartsWith("54"))
         {
-            numero =
-                numero[2..];
+            numero = numero[2..];
+            if (numero.StartsWith("9")) numero = numero[1..];
         }
+        if (numero.StartsWith("0")) numero = numero[1..];
 
-
-        // ---------------------------------------------
-        // YA VIENE COMO 549...
-        // ---------------------------------------------
-
-        if (numero.StartsWith(
-            "549"))
+        // Con código de área + número de abonado se esperan diez dígitos.
+        // Si además trae el prefijo móvil local 15, son doce.
+        // No quitar un 15 que forme parte de un número nacional ya completo.
+        if (numero.Length == 12)
         {
-            return numero;
-        }
-
-
-        // ---------------------------------------------
-        // VIENE COMO 54...
-        // ---------------------------------------------
-
-        if (numero.StartsWith(
-            "54"))
-        {
-            numero =
-                numero[2..];
-
-
-            /*
-             * Si después del 54 viene un 9,
-             * lo sacamos para volver a construirlo
-             * de forma consistente.
-             */
-            if (numero.StartsWith(
-                "9"))
+            var candidatos = new List<string>();
+            for (var largoArea = 2; largoArea <= 4; largoArea++)
             {
-                numero =
-                    numero[1..];
+                var area = numero[..largoArea];
+                if ((largoArea == 2 ? area == "11" : area[0] is '2' or '3')
+                    && numero.Substring(largoArea, 2) == "15")
+                    candidatos.Add(numero.Remove(largoArea, 2));
             }
+            if (candidatos.Distinct().Count() != 1) return string.Empty;
+            numero = candidatos[0];
         }
+        if (numero.Length != 10 || !(numero.StartsWith("11") || numero[0] is '2' or '3'))
+            return string.Empty;
+        return "549" + numero;
+    }
 
-
-        // ---------------------------------------------
-        // QUITAR 0 DEL CÓDIGO DE ÁREA
-        // ---------------------------------------------
-
-        if (numero.StartsWith(
-            "0"))
-        {
-            numero =
-                numero[1..];
-        }
-
-
-        /*
-         * En Argentina para WhatsApp usamos:
-         *
-         * 54 + 9 + código de área + número
-         */
-        return
-            $"549{numero}";
+    // Conservar el dato original para poder revisarlo si falta la característica
+    // o su formato es ambiguo. Nunca inventar un teléfono ni perder el existente.
+    public static string NormalizarParaGuardar(string? telefono)
+    {
+        var numero = NormalizarNumeroArgentina(telefono);
+        return numero.Length > 0 ? "+" + numero : telefono?.Trim() ?? string.Empty;
     }
 }

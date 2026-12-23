@@ -30,6 +30,9 @@ public sealed class ReservaVacanteCiclo : EntidadAuditable
 
     // Es el importe a cobrar por la reserva, NO dinero ingresado hasta que PagoId tenga valor.
     public decimal Importe { get; set; } = 40000m;
+    // Descuento mensual elegido al reservar. Se traspasa a la inscripción del ciclo.
+    public TipoDescuento? TipoDescuento { get; set; }
+    public decimal? ValorDescuento { get; set; }
     public EstadoReservaVacanteCiclo Estado { get; set; } = EstadoReservaVacanteCiclo.Confirmada;
     public DateTimeOffset FechaReservaUtc { get; set; } = DateTimeOffset.UtcNow;
 }
