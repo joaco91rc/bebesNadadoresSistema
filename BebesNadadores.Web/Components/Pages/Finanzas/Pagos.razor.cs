@@ -1561,7 +1561,7 @@ protected async Task LimpiarBusquedaAsync()
                     ? $"Se registra un egreso de {importe} en {pago.CuentaBancaria ?? "la cuenta bancaria"}."
                     : "Este medio de pago no tiene caja ni cuenta asociada: no se registra movimiento de dinero.";
 
-        return "Las cuotas que cancelaba vuelven a quedar pendientes. " + destino;
+        return "Las cuotas que cancelaba vuelven a quedar pendientes. Si corresponde a una reserva de vacante, se conserva el lugar y sólo queda pendiente el pago. " + destino;
     }
 
 

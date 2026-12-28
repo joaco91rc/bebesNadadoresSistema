@@ -163,16 +163,12 @@ public sealed class ReservaVacanteCicloService(
 
         var ingresoNuevo = datos.NuevoBebe is not null ||
             !await TieneInscripcionAnteriorAsync(db, bebe.Id, ciclo.FechaInicio, ct);
-        if (!ingresoNuevo && datos.ImporteNuevoIngreso.HasValue)
-            throw new InvalidOperationException("La renovación conserva el importe fijo de reserva.");
-        var importe = ImportesReservaVacante.Renovacion;
+        var importe = ImportesReservaVacante.Validar(datos.ImporteNuevoIngreso ?? ImportesReservaVacante.Renovacion);
         if (ingresoNuevo)
         {
             var tarifa = await TarifaIngresoAsync(db, ciclo.FechaInicio, ct)
                 ?? throw new InvalidOperationException("Configurá la tarifa vigente al inicio del ciclo para el único plan activo de una vez por semana.");
             var cuota = ImportesReservaVacante.CalcularIngreso(tarifa, datos.TipoDescuento, datos.ValorDescuento);
-            if (datos.TipoDescuento.HasValue && datos.ImporteNuevoIngreso.HasValue)
-                throw new InvalidOperationException("Con descuento por hermano se cobra la cuota mensual calculada, no un importe manual.");
             importe = ImportesReservaVacante.Validar(datos.ImporteNuevoIngreso ?? cuota);
         }
         else if (datos.TipoDescuento.HasValue || datos.ValorDescuento.HasValue)
@@ -314,13 +310,12 @@ public sealed class ReservaVacanteCicloService(
             throw new InvalidOperationException("No se puede cobrar una reserva cancelada.");
         if (reserva.PagoId.HasValue)
             throw new InvalidOperationException("La reserva ya está pagada. No se registró otro cobro.");
-        if (reserva.InscripcionId.HasValue)
-            throw new InvalidOperationException("La reserva ya tiene inscripción asociada; revisá el estado manualmente.");
         if (reserva.Bebe.Estado != EstadoBebe.Activo)
             throw new InvalidOperationException("El alumno está inactivo.");
+        var cicloComenzado = BebesNadadores.Domain.Common.FechaArgentina.Hoy >= reserva.CicloLectivo.FechaInicio;
         if (reserva.CicloLectivo.Estado == EstadoCicloLectivo.Cerrado ||
-            BebesNadadores.Domain.Common.FechaArgentina.Hoy >= reserva.CicloLectivo.FechaInicio)
-            throw new InvalidOperationException("El ciclo ya comenzó o está cerrado. Revisá el cobro manualmente.");
+            (cicloComenzado && !reserva.InscripcionId.HasValue))
+            throw new InvalidOperationException("El ciclo está cerrado o ya comenzó sin inscripción asociada. Revisá el cobro manualmente.");
         if (reserva.Turno.CicloLectivoId != reserva.CicloLectivoId ||
             reserva.Turno.Estado != EstadoTurno.Activo ||
             reserva.Turno.VigenteDesde > reserva.CicloLectivo.FechaInicio ||
@@ -332,16 +327,30 @@ public sealed class ReservaVacanteCicloService(
             .OrderByDescending(x => x.EsContactoPrincipal)
             .Select(x => (Guid?)x.ResponsableId).FirstOrDefault();
         var ingresoNuevo = !await TieneInscripcionAnteriorAsync(db, reserva.BebeId, reserva.CicloLectivo.FechaInicio, ct);
-        if (!ingresoNuevo && importeNuevoIngreso.HasValue)
-            throw new InvalidOperationException("No se puede modificar el importe de una renovación al cobrarla.");
         var importe = ImportesReservaVacante.Validar(importeNuevoIngreso ?? reserva.Importe);
+        // Si fue formalizada y el ciclo comenzó, imputar únicamente a su primera cuota.
+        // Si todavía no se generó, el mecanismo habitual aplicará el anticipo al generarla.
+        var cuotas = new List<Cuota>();
+        if (cicloComenzado && reserva.InscripcionId is Guid inscripcionId)
+        {
+            var primerPeriodo = new DateOnly(reserva.CicloLectivo.FechaInicio.Year, reserva.CicloLectivo.FechaInicio.Month, 1);
+            var primera = await db.Cuotas.Include(x => x.Imputaciones).SingleOrDefaultAsync(x =>
+                x.InscripcionId == inscripcionId && x.Periodo == primerPeriodo, ct);
+            if (primera is not null)
+            {
+                if (primera.Estado == EstadoCuota.Anulada || primera.Importe - primera.Imputaciones.Sum(x => x.Importe) < importe)
+                    throw new InvalidOperationException("El importe supera el saldo de la primera cuota o está anulada. Revisá la cuenta corriente.");
+                cuotas.Add(primera);
+            }
+        }
         var detalle = DetalleCobro(reserva.CicloLectivo.Anio, reserva.Turno.Nombre, ingresoNuevo);
         var cobro = await cobrador.RegistrarAsync(db,
             new NuevoCobro(reserva.Bebe, responsableId, importe,
                 medioPago, cuentaBancariaId, null,
                 ObservacionCobro(reserva.CicloLectivo.Anio, ingresoNuevo),
-                Array.Empty<Cuota>(), detalle, usuarioId, EsReservaVacante: !ingresoNuevo), ct);
+                cuotas, detalle, usuarioId, EsReservaVacante: !ingresoNuevo), ct);
 
+        reserva.Estado = cuotas.Count > 0 ? EstadoReservaVacanteCiclo.Aplicada : EstadoReservaVacanteCiclo.Confirmada;
         reserva.Importe = importe;
         reserva.PagoId = cobro.Pago.Id;
         reserva.ModificadoUtc = DateTimeOffset.UtcNow;

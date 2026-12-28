@@ -60,23 +60,12 @@ else if (!string.IsNullOrWhiteSpace(_error))
 }
 else if (_legajo is not null)
 {
-    <div class="legajo-page" inert="@(_consulta is not null || _mostrarRestaurar)">
+    <div class="legajo-page" inert="@((_consulta is not null || _mostrarRestaurar || _mostrarBaja) ? "inert" : null)">
 
         @* =====================================================
            HEADER
            ===================================================== *@
 
-        @if (_mostrarBaja && _puedeGestionar)
-        {
-            <section class="profile-hero profile-deactivate">
-                <h3>Confirmar baja</h3><p>Se conserva el historial del alumno.</p>
-                <div class="profile-deactivate-fields"><div><label>Fecha de baja</label><BnDatePicker @bind-Value="_fechaBaja" MaxDate="@FechaArgentina.Hoy" Disabled="@_guardandoBaja" /></div>
-                <div><label for="profile-motivo-baja">Motivo de baja</label><textarea id="profile-motivo-baja" maxlength="300" @bind="_motivoBaja" disabled="@_guardandoBaja" placeholder="Motivo de baja"></textarea></div></div>
-                <div class="profile-deactivate-actions"><button class="hero-action-button" type="button" disabled="@_guardandoBaja" @onclick="() => _mostrarBaja = false">Cancelar</button>
-                <button class="hero-action-button danger" type="button" disabled="@_guardandoBaja" @onclick="ConfirmarBajaFichaAsync">Confirmar baja</button></div>
-                @if (!string.IsNullOrWhiteSpace(_errorBajaFicha)) { <p role="alert">@_errorBajaFicha</p> }
-            </section>
-        }
         <section class="profile-hero">
 
             <div class="hero-glow"></div>
@@ -96,7 +85,7 @@ else if (_legajo is not null)
                 <div class="hero-actions">
                     @if (_puedeGestionar && _legajo.Estado == EstadoBebe.Activo)
                     {
-                        <button class="hero-action-button danger" type="button" @onclick="() => _mostrarBaja = !_mostrarBaja"><MudIcon Icon="@Icons.Material.Filled.PersonOff" Size="Size.Small" /> Dar de baja</button>
+                        <button class="hero-action-button danger" type="button" @onclick="AbrirBajaFicha"><MudIcon Icon="@Icons.Material.Filled.PersonOff" Size="Size.Small" /> Dar de baja</button>
                     }
                     @if (_puedeGestionar && _legajo.Estado == EstadoBebe.Baja)
                     {
@@ -1763,6 +1752,18 @@ else if (_legajo is not null)
 }
 
 
+@if (_mostrarBaja && _puedeGestionar)
+        {
+            <div class="profile-baja-overlay"><section class="profile-hero profile-deactivate" role="dialog" aria-modal="true" aria-label="Confirmar baja">
+                <h3>Confirmar baja</h3><p>Se conserva el historial del alumno.</p>
+                <div class="profile-deactivate-fields"><div><label>Fecha de baja</label><BnDatePicker @bind-Value="_fechaBaja" MaxDate="@FechaArgentina.Hoy" Disabled="@_guardandoBaja" /></div>
+                <div><label for="profile-motivo-baja">Motivo de baja</label><textarea id="profile-motivo-baja" maxlength="300" @bind="_motivoBaja" disabled="@_guardandoBaja" placeholder="Motivo de baja"></textarea></div></div>
+                <div class="profile-deactivate-actions"><button class="hero-action-button" type="button" disabled="@_guardandoBaja" @onclick="() => _mostrarBaja = false">Cancelar</button>
+                <button class="hero-action-button danger" type="button" disabled="@_guardandoBaja" @onclick="ConfirmarBajaFichaAsync">Confirmar baja</button></div>
+                @if (!string.IsNullOrWhiteSpace(_errorBajaFicha)) { <p role="alert">@_errorBajaFicha</p> }
+            </section></div>
+        }
+
 @if (_mostrarRestaurar && _legajo is { } restaurar)
 {
     <RestaurarInscripcionDialog @key="BebeId" BebeId="BebeId" Nombre="@restaurar.NombreCompleto" EstaActivo="@(restaurar.Estado == EstadoBebe.Activo)"
@@ -1830,6 +1831,12 @@ else if (_legajo is not null)
     private bool _mostrarBaja, _guardandoBaja;
     private DateOnly _fechaBaja = FechaArgentina.Hoy;
     private string _motivoBaja = "", _errorBajaFicha = "";
+    private void AbrirBajaFicha()
+    {
+        _fechaBaja = FechaArgentina.Hoy;
+        _motivoBaja = _errorBajaFicha = "";
+        _mostrarBaja = true;
+    }
     private async Task ConfirmarBajaFichaAsync()
     {
         if (_guardandoBaja) return;

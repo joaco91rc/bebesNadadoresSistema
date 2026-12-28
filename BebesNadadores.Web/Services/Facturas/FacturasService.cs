@@ -145,6 +145,14 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         return resultado!;
     }
     static string Normal(string s)=>new string(s.Normalize(System.Text.NormalizationForm.FormD).Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+    private static bool EsCabeceraArca(string[] fila)
+    {
+        var cols = fila.Select(Normal).ToHashSet();
+        return cols.Overlaps(new[] { "fecha", "fechaemision", "fechadeemision" })
+            && cols.Overlaps(new[] { "importe", "importetotal", "total", "imptotal" })
+            && cols.Overlaps(new[] { "nrodocreceptor", "nrodocumentoreceptor", "numerodocumentoreceptor", "documentoreceptor", "cuitreceptor", "cuilreceptor", "cuitcuilreceptor" })
+            && cols.Overlaps(new[] { "nrocomprobante", "numerocomprobante", "comprobante", "nrodecomprobante", "nrocomprobantedesde", "numerocomprobantedesde", "numerodesde" });
+    }
     public static List<FilaArca> LeerListado(byte[] bytes,string nombre)
     {
         var filas=new List<string[]>();
@@ -153,29 +161,59 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             using var libro=new XLWorkbook(new MemoryStream(bytes));
             var hoja=libro.Worksheet(1);
             var ult= Math.Min(100,hoja.LastColumnUsed()?.ColumnNumber()??1);
-            foreach(var r in hoja.RowsUsed().Take(10002))
+            foreach(var r in hoja.RowsUsed().Take(10016))
                 filas.Add(r.Cells(1,ult).Select(c=>c.TryGetValue<DateTime>(out var d)&&c.DataType==XLDataType.DateTime
-                    ?d.ToString("dd/MM/yyyy",Ar):c.GetFormattedString(Ar)).ToArray());
+                    ?d.ToString("dd/MM/yyyy",Ar)
+                    : c.DataType == XLDataType.Number ? c.GetDouble().ToString("0.################", Ar)
+                    : c.GetFormattedString(Ar)).ToArray());
         }
         else if(nombre.EndsWith(".csv",StringComparison.OrdinalIgnoreCase))
         {
-            var contenido=System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
-            var cab=contenido.Split('\n')[0];
-            using var parser=new TextFieldParser(new StringReader(contenido));
-            parser.SetDelimiters(cab.Contains(';')?";":","); parser.HasFieldsEnclosedInQuotes=true;
-            while(!parser.EndOfData && filas.Count<10002)filas.Add(parser.ReadFields()??[]);
+            string contenido;
+            // StreamReader detecta BOM UTF-8 y UTF-16. ARCA también puede exportar CSV
+            // ANSI; usar Latin1 sólo si UTF-8 estricto no es válido.
+            try
+            {
+                using var reader = new StreamReader(new MemoryStream(bytes), new System.Text.UTF8Encoding(false, true), true);
+                contenido = reader.ReadToEnd();
+            }
+            catch (System.Text.DecoderFallbackException)
+            {
+                contenido = System.Text.Encoding.Latin1.GetString(bytes);
+            }
+            contenido = contenido.TrimStart('\uFEFF');
+            // El título de ARCA suele ocupar una sola celda: no deducir el separador
+            // a partir de la primera línea. Parsear hasta encontrar la cabecera real.
+            foreach (var separador in new[] { ";", ",", "\t" })
+            {
+                using var prueba = new TextFieldParser(new StringReader(contenido));
+                prueba.SetDelimiters(separador); prueba.HasFieldsEnclosedInQuotes = true;
+                var primeras = new List<string[]>();
+                try
+                {
+                    while (!prueba.EndOfData && primeras.Count < 15)
+                        primeras.Add(prueba.ReadFields() ?? []);
+                }
+                catch (MalformedLineException) { continue; }
+                if (!primeras.Any(EsCabeceraArca)) continue;
+                using var parser = new TextFieldParser(new StringReader(contenido));
+                parser.SetDelimiters(separador); parser.HasFieldsEnclosedInQuotes = true;
+                while (!parser.EndOfData && filas.Count < 10016)
+                    filas.Add(parser.ReadFields() ?? []);
+                break;
+            }
+            if (filas.Count == 0)
+                throw new InvalidDataException("No se encontró la cabecera del CSV ARCA. Se admiten punto y coma, coma o tabulador.");
         }
         else throw new InvalidDataException("Seleccioná un Excel .xlsx o CSV de ARCA.");
-        if(filas.Count>10001)throw new InvalidDataException("El listado supera el límite de 10.000 filas más encabezado; dividilo en archivos menores.");
+        if(filas.Count>=10016)throw new InvalidDataException("El listado supera el límite de 10.000 comprobantes; dividilo en archivos menores.");
         // Identidad del lote: el nombre descargado de ARCA y el título interior
         // deben coincidir cuando ambos existen. No inferir el emisor del receptor.
-        var titulo=string.Join(" ",filas.Take(3).SelectMany(x=>x.Take(2)));
-        var emisorPredeterminado=IdentificacionEmisorArca.Resolver(nombre,titulo);
         for(int h=0;h<Math.Min(15,filas.Count);h++)
         {
             var cols=filas[h].Select(Normal).ToArray();
             int Col(params string[] candidatos)=>Array.FindIndex(cols,x=>candidatos.Contains(x));
-            int fecha=Col("fecha","fechaemision"),emisor=Col("cuitemisor","cuitdelemisor");
+            int fecha=Col("fecha","fechaemision","fechadeemision"),emisor=Col("cuitemisor","cuitdelemisor");
             int receptor=Col("cuilreceptor","cuitreceptor","cuitcuilreceptor","nrodocreceptor","nrodocumentoreceptor","numerodocumentoreceptor","documentoreceptor");
             int numero=Col("nrocomprobante","numerocomprobante","comprobante","nrodecomprobante","nrocomprobantedesde","numerocomprobantedesde","numerodesde");
             int importe=Col("importe","importetotal","total","imptotal");
@@ -183,10 +221,19 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             int tipo=Col("tipo","tipocomprobante");
             int cae=Col("codautorizacion","codigoautorizacion","cae");
             int hasta=Col("numerohasta","nrocomprobantehasta");
-            if(new[]{fecha,receptor,numero,importe}.Any(x=>x<0) || (emisor<0&&emisorPredeterminado.Length!=11))continue;
+            if(new[]{fecha,receptor,numero,importe}.Any(x=>x<0))continue;
+            // Sólo el texto anterior a la cabecera puede ser título de emisor.
+            var titulo=string.Join(" ", filas.Take(h).SelectMany(x=>x));
+            var emisorPredeterminado=IdentificacionEmisorArca.Resolver(nombre,titulo);
+            if(emisor<0 && emisorPredeterminado.Length!=11)
+                throw new InvalidDataException("Falta el CUIT emisor. Conservá el nombre original de ARCA (Mis Comprobantes Emitidos - CUIT …), o la columna CUIT emisor.");
             var result=new List<FilaArca>();
-            foreach(var r in filas.Skip(h+1).Where(r=>r.Any(x=>!string.IsNullOrWhiteSpace(x))))
+            for(var indice = h+1; indice < filas.Count; indice++)
             {
+                var r = filas[indice];
+                if (!r.Any(x=>!string.IsNullOrWhiteSpace(x))) continue;
+                try
+                {
                 int indiceMax=new[]{fecha,receptor,numero,importe,emisor,punto,tipo,cae,hasta}.Max();
                 if(r.Length<=indiceMax)throw new InvalidDataException("Fila incompleta en el listado.");
                 var doc=Digitos(r[receptor]);
@@ -208,7 +255,13 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
                     throw new InvalidDataException("El CUIT emisor de una fila no coincide con el nombre o título del listado.");
                 result.Add(new(DateOnly.Parse(r[fecha],Ar),emisorValor,doc,numeroValor.ToString(),
                     Importe(r[importe]),tipoValor,puntoValor,cae>=0?Digitos(r[cae]):""));
+                }
+                catch (Exception ex) when (ex is InvalidDataException or FormatException or OverflowException)
+                {
+                    throw new InvalidDataException($"Fila {indice+1}: {ex.Message}", ex);
+                }
             }
+            if(result.Count > 10000) throw new InvalidDataException("El listado supera 10.000 comprobantes.");
             return result;
         }
         throw new InvalidDataException("No se reconoció el listado ARCA: requiere Fecha, documento receptor, número e importe total, y CUIT emisor en el nombre del archivo, título o columna.");

@@ -34,3 +34,5 @@
 /* Checkboxes de selección y confirmación, consistentes con los controles fiscales. */
 .fiscal-page input[type=checkbox]{accent-color:#1aa5ce;width:17px;height:17px;cursor:pointer;vertical-align:middle}
 .fiscal-overlay .fiscal-dialog label:has(input[type=checkbox]){display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid rgba(80,145,180,.28);border-radius:9px;background:rgba(38,141,179,.07);cursor:pointer}
+
+.fiscal-listado-error{border:1px solid var(--mud-palette-error);color:var(--mud-palette-error);padding:12px;border-radius:9px;overflow-wrap:anywhere;font-size:.9rem}

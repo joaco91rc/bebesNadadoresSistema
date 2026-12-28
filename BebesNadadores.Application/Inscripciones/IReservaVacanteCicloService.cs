@@ -46,7 +46,7 @@ public sealed record DisponibilidadTurnoCicloDto(
     int CupoTotal, int InscripcionesDirectas, int InscripcionesAsociadas,
     int ReservasPendientes, int Ocupados, int Disponibles);
 
-/// <summary>Renovación fija; el ingreso nuevo usa la tarifa del ciclo.</summary>
+/// <summary>Importes predeterminados de renovación e ingreso nuevo; ambos admiten anticipo manual.</summary>
 public static class ImportesReservaVacante
 {
     public const decimal Renovacion = 40000m;

@@ -2,6 +2,7 @@
 @attribute [Authorize(Policy = PoliticasSistema.GestionCaja)]
 @using BebesNadadores.Web.Services.Facturas
 @inject FacturasService Servicio
+@inject ILogger<Facturas> Logger
 <PageTitle>Facturas fiscales | Bebés Nadadores</PageTitle>
 <div class="fiscal-page">
     <header class="fiscal-header">
@@ -24,12 +25,21 @@
             <h3>Listado ARCA</h3>
             <p>Seleccioná uno o varios Excel (.xlsx) o CSV de comprobantes emitidos. Se detecta el CUIT de cada emisor.</p>
             <div class="fiscal-file-control">
-                <InputFile id="fiscal-archivo-arca" class="fiscal-file-input" OnChange="CargarListado"
+                <InputFile @key="versionListado" id="fiscal-archivo-arca" class="fiscal-file-input" OnChange="CargarListado"
                            accept=".xlsx,.csv" multiple disabled="@ocupado" />
                 <label for="fiscal-archivo-arca" class="fiscal-upload-button @(ocupado ? "is-disabled" : "")">
                     <MudIcon Icon="@Icons.Material.Filled.TableChart" Size="Size.Small" /> Seleccionar Excel / CSV
                 </label>
             </div>
+            @if (leyendoListado)
+            {
+                <div class="fiscal-file-result" role="status"><MudProgressCircular Size="Size.Small" Indeterminate="true" /> Leyendo los comprobantes y verificando los emisores…</div>
+            }
+            @if (!string.IsNullOrWhiteSpace(errorListado))
+            {
+                <div class="fiscal-listado-error" role="alert">@errorListado</div>
+                <button type="button" class="fiscal-clear-button" disabled="@ocupado" @onclick="QuitarListado">Quitar archivo con error</button>
+            }
             @if (listado is not null)
             {
                 <div class="fiscal-file-result fiscal-file-result--ok">
@@ -64,8 +74,8 @@
             <p>Seleccioná hasta 500 PDF. Se cotejan con ARCA y se asocian automáticamente.</p>
             <div class="fiscal-file-control">
                 <InputFile id="fiscal-archivos-pdf" class="fiscal-file-input" OnChange="Importar" accept=".pdf" multiple
-                           disabled="@ocupado" />
-                <label for="fiscal-archivos-pdf" class="fiscal-upload-button @(ocupado ? "is-disabled" : "")">
+                           disabled="@(ocupado || errorListado is not null)" />
+                <label for="fiscal-archivos-pdf" class="fiscal-upload-button @((ocupado || errorListado is not null) ? "is-disabled" : "")">
                     <MudIcon Icon="@Icons.Material.Filled.PictureAsPdf" Size="Size.Small" /> Seleccionar archivos PDF
                 </label>
             </div>
@@ -270,7 +280,9 @@
     private List<ContactoFiscal> contactos = [];
     private List<FilaArca>? listado;
     private List<VistaPreviaArca> prevision = [];
-    private string? listadoNombre;
+    private string? listadoNombre, errorListado;
+    private bool leyendoListado;
+    private int versionListado;
     private int cantidadPdf;
     private List<string> detalles = [];
     private HashSet<Guid> seleccion = [];
@@ -324,36 +336,63 @@ Servicio.ContactosAsync(); seleccion.RemoveWhere(id => !filas.Any(f => f.Id == i
         catch { mensaje = "No se pudo cargar Facturas fiscales. Verificá que se haya aplicado el SQL."; }
         finally { ocupado = false; }
     }
-    private void QuitarListado() { listado = null; listadoNombre = null; prevision = []; mensaje = "Listado quitado."; }
+    private void QuitarListado()
+    {
+        listado = null; listadoNombre = null; prevision = []; errorListado = null;
+        versionListado++; mensaje = "Listado quitado.";
+    }
     private async Task CargarListado(InputFileChangeEventArgs e)
     {
-        ocupado = true; listado = null; listadoNombre = null; prevision = []; try
+        if (ocupado) return;
+        ocupado = leyendoListado = true; listado = null; listadoNombre = null; prevision = [];
+        errorListado = null; mensaje = null;
+        try
         {
             var archivos = e.GetMultipleFiles(20);
             var lote = new List<FilaArca>();
             foreach (var archivo in archivos)
             {
-                using var ms = new MemoryStream();
-                await using var stream = archivo.OpenReadStream(10 * 1024 * 1024);
-                await stream.CopyToAsync(ms);
-                var registros = FacturasService.LeerListado(ms.ToArray(), archivo.Name);
-                lote.AddRange(registros);
-                if (lote.Count > 50000) throw new InvalidDataException("El lote supera 50.000 filas; dividilo en lotes más pequeños.");
+                try
+                {
+                    using var ms = new MemoryStream();
+                    await using var stream = archivo.OpenReadStream(10 * 1024 * 1024);
+                    await stream.CopyToAsync(ms);
+                    // Resolver el emisor de cada archivo por separado, incluso en un lote mixto.
+                    lote.AddRange(FacturasService.LeerListado(ms.ToArray(), archivo.Name));
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidDataException($"{archivo.Name}: {ex.Message}", ex);
+                }
+                if (lote.Count > 50000) throw new InvalidDataException("El lote supera 50.000 filas; dividilo.");
             }
-            // Exportaciones de períodos solapados pueden repetir exactamente el mismo comprobante.
-            // No fusionar filas discrepantes: el cotejo del PDF debe seguir siendo inequívoco.
             lote = lote.Distinct().ToList();
             if (lote.Count == 0) throw new InvalidDataException("No se encontraron comprobantes en los listados.");
             prevision = await Servicio.PrevisualizarListadoAsync(lote);
             listado = lote;
             listadoNombre = archivos.Count == 1 ? archivos[0].Name : $"{archivos.Count} listados ARCA";
-            mensaje = $"Listados ARCA leídos: {listado.Count} comprobantes, {listado.Select(x=>x.Emisor).Distinct().Count()} emisores. La vista previa NO registra facturas ni envía correos.";
+            mensaje = $"Listados ARCA leídos: {listado.Count} comprobantes, {listado.Select(x=>x.Emisor).Distinct().Count()} emisores. La vista previa no registra facturas ni envía correos.";
         }
-        catch (Exception ex) { listado = null; listadoNombre = null; prevision = []; mensaje = ex.Message; }
-        finally { ocupado = false; }
+        catch (InvalidDataException ex) { errorListado = ex.Message; }
+        catch (Npgsql.PostgresException ex) when (ex.SqlState == "42703")
+        {
+            Logger.LogError(ex, "Esquema fiscal incompleto al leer listado ARCA");
+            errorListado = "La base de datos tiene un esquema fiscal anterior. Verificá que se haya aplicado SQL/07_facturacion_multiemisor.sql en PostgreSQL.";
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "No se pudo leer o previsualizar el listado ARCA");
+            errorListado = "No se pudo verificar el listado. Revisá el formato, los emisores habilitados y los registros del servidor. " + ex.Message;
+        }
+        finally
+        {
+            ocupado = leyendoListado = false;
+            versionListado++; // permite volver a seleccionar exactamente el mismo archivo
+        }
     }
     private async Task Importar(InputFileChangeEventArgs e)
     {
+        if (ocupado || errorListado is not null) return;
         ocupado = true; detalles = []; cantidadPdf = 0; try
         {
             var

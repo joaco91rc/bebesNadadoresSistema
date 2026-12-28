@@ -42,3 +42,10 @@ var cfg = new ConfiguracionFiscalDatos { CuitEmisor = a, CuitsEmisoresAdicionale
 Ok(ConfiguracionFiscalService.EmisorAutorizado(cfg,a) && ConfiguracionFiscalService.EmisorAutorizado(cfg,b), "principal y adicional autorizados");
 Ok(!ConfiguracionFiscalService.EmisorAutorizado(new ConfiguracionFiscalDatos { CuitEmisor = a },b), "emisor no autorizado");
 Ok(ConfiguracionFiscalService.EmisoresAdicionales(cfg.CuitsEmisoresAdicionales).Length==1, "normaliza duplicados");
+
+var conTitulo = Encoding.UTF8.GetBytes("Mis Comprobantes Emitidos - CUIT " + b + "\r\nFecha;Tipo;Punto de Venta;Número Desde;Nro. Doc. Receptor;Imp. Total\r\n17/12/2026;11;8;179;12345678;40000,00\r\n");
+Ok(FacturasService.LeerListado(conTitulo, "listado.csv").Single().Emisor == b, "CSV con título sin separador y cabecera real");
+var csvAnsi = Encoding.Latin1.GetBytes("Fecha;Tipo;Punto de Venta;Número Desde;Nro. Doc. Receptor;Imp. Total\n17/12/2026;11;8;179;12345678;40000,00");
+Ok(FacturasService.LeerListado(csvAnsi, Nombre(a).Replace(".xlsx", ".csv")).Single().Importe == 40000m, "CSV ANSI");
+var csvComa = Encoding.UTF8.GetBytes("Fecha,Tipo,Punto de Venta,Número Desde,Nro. Doc. Receptor,Imp. Total\n17/12/2026,11,8,179,12345678,\"40000,00\"");
+Ok(FacturasService.LeerListado(csvComa, Nombre(b).Replace(".xlsx", ".csv")).Single().Importe == 40000m, "CSV separado por comas, importe entre comillas");

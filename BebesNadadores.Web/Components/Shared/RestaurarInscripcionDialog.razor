@@ -1,0 +1,117 @@
+@using System.Security.Claims
+@using BebesNadadores.Application.Bebes
+@using BebesNadadores.Application.Bebes.Dtos
+@using BebesNadadores.Domain.Enums
+@inject IBebeService BebeService
+@inject PermisosUsuario Permisos
+@inject AuthenticationStateProvider Auth
+
+<div class="bn-restaurar-overlay">
+    <section class="bn-restaurar-dialog" role="dialog" aria-modal="true" aria-labelledby="bn-restaurar-titulo">
+        <header>
+            <div>
+                <small>GESTIÓN DEL ALUMNO</small>
+                <h2 id="bn-restaurar-titulo">@(EstaActivo ? "Recuperar inscripción" : "Reactivar bebé")</h2>
+                <p>@Nombre</p>
+            </div>
+            <MudIconButton Icon="@Icons.Material.Filled.Close" Disabled="@_guardando" OnClick="CerrarAsync" aria-label="Cerrar" />
+        </header>
+        <div class="bn-restaurar-body">
+            @if (_cargando)
+            {
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                <span> Buscando inscripciones anteriores...</span>
+            }
+            else if (_inscripciones.Count == 0)
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">No se encontraron inscripciones recientes con horarios todavía vigentes. Podés crear una nueva desde la ficha.</MudAlert>
+            }
+            else
+            {
+                <p>Seleccioná las inscripciones que querés recuperar con todos sus horarios originales. Se conserva el plan, los descuentos, la beca y la fecha de inicio.</p>
+                @foreach (var i in _inscripciones)
+                {
+                    <label class="bn-restaurar-opcion" @key="i.Id">
+                        <input type="checkbox" checked="@_seleccion.Contains(i.Id)" disabled="@_guardando" @onchange="e => Seleccionar(i.Id, e.Value is true)" />
+                        <span>
+                            <strong>@i.Plan · @i.EstadoRestaurado</strong>
+                            <span>Desde @i.Desde.ToString("dd/MM/yyyy") · Hasta @(i.Hasta?.ToString("dd/MM/yyyy") ?? "sin fecha fin")</span>
+                            @foreach (var t in i.Turnos)
+                            {
+                                <span class="bn-restaurar-turno">@t</span>
+                            }
+                            @if (i.EsHistorica)
+                            {
+                                <span class="bn-restaurar-historica">Baja anterior a esta mejora: el fin se propone según la vigencia de los turnos. Confirmá que corresponda.</span>
+                            }
+                        </span>
+                    </label>
+                }
+                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">Se verifican los cupos al confirmar. No se reactivan automáticamente cuotas, recuperos ni reservas que fueron anulados por la baja; revisalos después en la ficha.</MudAlert>
+            }
+            @if (!string.IsNullOrWhiteSpace(_error))
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+            }
+        </div>
+        <footer>
+            <MudButton Variant="Variant.Text" Disabled="@_guardando" OnClick="CerrarAsync">Cancelar</MudButton>
+            @if (!EstaActivo)
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(_cargando || _guardando)" OnClick="() => ConfirmarAsync(false)">Solo reactivar bebé</MudButton>
+            }
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_cargando || _guardando || _seleccion.Count == 0)" OnClick="() => ConfirmarAsync(true)">@(EstaActivo ? "Recuperar inscripción y turnos" : "Reactivar con inscripción y turnos")</MudButton>
+        </footer>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid BebeId { get; set; }
+    [Parameter] public string Nombre { get; set; } = "";
+    [Parameter] public bool EstaActivo { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback OnGuardado { get; set; }
+
+    private IReadOnlyList<InscripcionRestaurableDto> _inscripciones = [];
+    private readonly HashSet<Guid> _seleccion = [];
+    private bool _cargando = true, _guardando;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await Permisos.ExigirAsync(PoliticasSistema.GestionAdministrativa);
+            _inscripciones = await BebeService.ListarInscripcionesRestaurablesAsync(BebeId);
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _cargando = false; }
+    }
+
+    private void Seleccionar(Guid id, bool valor)
+    {
+        if (valor) _seleccion.Add(id); else _seleccion.Remove(id);
+    }
+
+    private Task CerrarAsync() => OnCerrar.InvokeAsync();
+
+    private async Task ConfirmarAsync(bool restaurar)
+    {
+        if (_guardando || _cargando || (restaurar && _seleccion.Count == 0) || (!restaurar && EstaActivo)) return;
+        _guardando = true;
+        _error = null;
+        try
+        {
+            await Permisos.ExigirAsync(PoliticasSistema.GestionAdministrativa);
+            var auth = await Auth.GetAuthenticationStateAsync();
+            if (!Guid.TryParse(auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var usuario))
+                throw new InvalidOperationException("No se pudo identificar al usuario actual.");
+            var seleccion = restaurar ? _inscripciones.Where(x => _seleccion.Contains(x.Id))
+                .Select(x => new SeleccionRestauracionDto(x.Id, x.ModificadoUtc)).ToArray() : Array.Empty<SeleccionRestauracionDto>();
+            await BebeService.ReactivarConInscripcionesAsync(BebeId, seleccion, usuario);
+            await OnGuardado.InvokeAsync();
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

@@ -1031,6 +1031,10 @@ namespace BebesNadadores.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("BajaRegistradaUtc").HasColumnType("timestamp with time zone");
+                    b.Property<int?>("EstadoAntesBaja").HasColumnType("integer");
+                    b.Property<DateOnly?>("FechaFinAntesBaja").HasColumnType("date");
+
                     b.Property<Guid>("BebeId")
                         .HasColumnType("uuid");
 

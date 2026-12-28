@@ -98,12 +98,18 @@ public sealed class AnulacionService(
             throw new InvalidOperationException(
                 "El pago ya se encuentra anulado.");
         }
-        // Un anticipo de vacante tiene un cupo futuro asociado. No permitir
-        // anular sólo el pago: dejaría una reserva activa sin respaldo financiero.
-        if (await db.ReservasVacantesCiclo.AnyAsync(x => x.PagoId == pago.Id, ct))
-            throw new InvalidOperationException(
-                "Este pago corresponde a una reserva de vacante. Para cancelarla debe anularse conjuntamente la reserva y su cupo. Contactá al administrador.");
-
+        // La anulación afecta sólo el pago; conservar cupo, importe pactado e inscripción.
+        // Si se había aplicado a la primera cuota, la reversión normal libera esa imputación.
+        var reservas = await db.ReservasVacantesCiclo
+            .Where(x => x.PagoId == pago.Id).ToListAsync(ct);
+        foreach (var reserva in reservas)
+        {
+            reserva.PagoId = null;
+            if (reserva.Estado == EstadoReservaVacanteCiclo.Aplicada)
+                reserva.Estado = EstadoReservaVacanteCiclo.Confirmada;
+            reserva.ModificadoUtc = DateTimeOffset.UtcNow;
+            reserva.ModificadoPorUsuarioId = usuarioId;
+        }
 
         // -----------------------------------------------------
         // 1. Liberar las cuotas que cancelaba

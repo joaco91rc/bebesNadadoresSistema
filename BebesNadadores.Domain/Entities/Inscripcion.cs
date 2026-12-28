@@ -16,6 +16,11 @@ public class Inscripcion : EntidadAuditable
     public DateOnly? FechaFin { get; set; }
 
     public EstadoInscripcion Estado { get; set; } = EstadoInscripcion.Activa;
+
+    // Estado y fin exactos antes de una baja lógica del bebé.
+    public EstadoInscripcion? EstadoAntesBaja { get; set; }
+    public DateOnly? FechaFinAntesBaja { get; set; }
+    public DateTimeOffset? BajaRegistradaUtc { get; set; }
     public MedioPago MedioPagoPreferido { get; set; } = MedioPago.Transferencia;
 
     public string? Observaciones { get; set; }

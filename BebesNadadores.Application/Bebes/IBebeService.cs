@@ -43,6 +43,12 @@ public interface IBebeService
         CancellationToken ct = default);
 
 
+    Task<IReadOnlyList<InscripcionRestaurableDto>> ListarInscripcionesRestaurablesAsync(
+        Guid id, CancellationToken ct = default);
+
+    Task ReactivarConInscripcionesAsync(Guid id, IReadOnlyList<SeleccionRestauracionDto> seleccion,
+        Guid usuarioId, CancellationToken ct = default);
+
     Task<IReadOnlyList<CumpleaniosBebeDto>>
         ObtenerCumpleaniosMesAsync(
             int anio,

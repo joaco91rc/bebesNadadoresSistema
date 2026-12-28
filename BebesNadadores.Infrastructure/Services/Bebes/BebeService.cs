@@ -1126,8 +1126,9 @@ public sealed class BebeService(
     public async Task DarDeBajaAsync(Guid id, DarDeBajaBebeDto dto, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var bebe = await db.Bebes.FirstOrDefaultAsync(x => x.Id == id, ct)
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        var bloqueados = await db.Bebes.FromSqlInterpolated($"SELECT * FROM \"Bebes\" WHERE \"Id\"={id} FOR UPDATE").ToListAsync(ct);
+        var bebe = bloqueados.SingleOrDefault()
             ?? throw new InvalidOperationException("El bebé indicado no existe.");
         await DarDeBajaEnContextoAsync(db, bebe, dto, ct);
         await transaction.CommitAsync(ct);
@@ -1192,8 +1193,12 @@ public sealed class BebeService(
             )
             .ToListAsync(ct);
 
+        var bajaRegistradaUtc = DateTimeOffset.UtcNow;
         foreach (var inscripcion in inscripciones)
         {
+            inscripcion.EstadoAntesBaja = inscripcion.Estado;
+            inscripcion.FechaFinAntesBaja = inscripcion.FechaFin;
+            inscripcion.BajaRegistradaUtc = bajaRegistradaUtc;
             if (inscripcion.FechaInicio > fechaBaja)
             {
                 // Nunca llegó a empezar.
@@ -1334,28 +1339,166 @@ public sealed class BebeService(
     // REACTIVAR
     // =========================================================
 
-    /*
-     * Reactivar NO revive la inscripción anterior (quedó Finalizada
-     * con la fecha de baja). Para volver a cursar se crea una nueva
-     * desde "Gestionar inscripción" (InscripcionService.CrearPrimeraAsync),
-     * eligiendo plan y horarios vigentes.
-     */
-    public async Task ReactivarAsync(Guid id, CancellationToken ct = default)
+    public Task ReactivarAsync(Guid id, CancellationToken ct = default) =>
+        ReactivarConInscripcionesAsync(id, [], Guid.Empty, ct);
+
+    // Una inscripción histórica previa al parche no conserva su fecha fin anterior.
+    // Solo se ofrece el último grupo de bajas recientes, y nunca se restaura sin elegirlo.
+    private static DateOnly? FinRestaurado(Inscripcion i)
+    {
+        if (i.BajaRegistradaUtc.HasValue) return i.FechaFinAntesBaja;
+        var limites = i.Turnos.SelectMany(t => new DateOnly?[]
+            { t.Turno.VigenteHasta, t.Turno.CicloLectivo?.FechaFin })
+            .Where(d => d.HasValue).Select(d => d!.Value).ToList();
+        return limites.Count == 0 ? null : limites.Min();
+    }
+
+    private static bool TurnosVigentes(Inscripcion i, DateOnly hoy)
+    {
+        var desde = i.FechaInicio > hoy ? i.FechaInicio : hoy;
+        var fin = FinRestaurado(i);
+        return (!fin.HasValue || fin.Value >= desde) && i.Plan.Activo
+            && i.Turnos.Count > 0
+            && i.Turnos.All(t => t.Turno.Estado == EstadoTurno.Activo && t.Turno.Nivel.Activo
+                && t.Turno.VigenteDesde <= desde
+                && (!t.Turno.VigenteHasta.HasValue || t.Turno.VigenteHasta >= desde)
+                && (t.Turno.CicloLectivo == null || (t.Turno.CicloLectivo.Estado == EstadoCicloLectivo.Publicado
+                    && t.Turno.CicloLectivo.FechaInicio <= desde && t.Turno.CicloLectivo.FechaFin >= desde)));
+    }
+
+    private static async Task<List<Inscripcion>> CandidatasRestauracionAsync(AppDbContext db, Bebe bebe, CancellationToken ct)
+    {
+        var hoy = FechaArgentina.Hoy;
+        var todas = await db.Inscripciones.Include(x => x.Plan)
+            .Include(x => x.Turnos).ThenInclude(x => x.Turno).ThenInclude(x => x.Nivel)
+            .Include(x => x.Turnos).ThenInclude(x => x.Turno).ThenInclude(x => x.CicloLectivo)
+            .Where(x => x.BebeId == bebe.Id && (x.Estado == EstadoInscripcion.Finalizada || x.Estado == EstadoInscripcion.Cancelada))
+            .ToListAsync(ct);
+        var nuevas = todas.Where(x => x.BajaRegistradaUtc.HasValue).ToList();
+        if (nuevas.Count != 0)
+        {
+            var ultima = nuevas.Max(x => x.BajaRegistradaUtc!.Value);
+            return nuevas.Where(x => x.BajaRegistradaUtc == ultima && TurnosVigentes(x, hoy)).ToList();
+        }
+        var recientes = todas.Where(x => x.ModificadoUtc.HasValue && x.ModificadoUtc.Value >= DateTimeOffset.UtcNow.AddDays(-30)
+            && (bebe.FechaBaja == null || (x.Estado == EstadoInscripcion.Finalizada && x.FechaFin == bebe.FechaBaja)
+                || (x.Estado == EstadoInscripcion.Cancelada && x.FechaInicio > bebe.FechaBaja && x.FechaFin == x.FechaInicio)))
+            .ToList();
+        if (recientes.Count == 0) return [];
+        var ultimoCambio = recientes.Max(x => x.ModificadoUtc!.Value);
+        return recientes.Where(x => (ultimoCambio - x.ModificadoUtc!.Value).TotalSeconds <= 5 && TurnosVigentes(x, hoy)).ToList();
+    }
+
+    public async Task<IReadOnlyList<InscripcionRestaurableDto>> ListarInscripcionesRestaurablesAsync(Guid id, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
+        var bebe = await db.Bebes.SingleAsync(x => x.Id == id, ct);
+        var candidatas = await CandidatasRestauracionAsync(db, bebe, ct);
+        return candidatas.OrderBy(x => x.FechaInicio).Select(x => new InscripcionRestaurableDto(
+            x.Id, x.Plan.Nombre, x.FechaInicio, FinRestaurado(x), x.EstadoAntesBaja ?? EstadoInscripcion.Activa,
+            x.Turnos.OrderBy(t => t.Turno.DiaSemana).ThenBy(t => t.Turno.HoraInicio)
+                .Select(t => $"{t.Turno.DiaSemana} {t.Turno.HoraInicio:HH:mm} · {t.Turno.Nivel.Nombre} · {t.Turno.CicloLectivo?.Anio.ToString() ?? "sin ciclo"}").ToList(),
+            !x.BajaRegistradaUtc.HasValue, x.ModificadoUtc)).ToList();
+    }
 
-        var bebe =
-            await db.Bebes.FirstOrDefaultAsync(x => x.Id == id, ct)
-            ?? throw new InvalidOperationException("El bebé indicado no existe.");
-
-        if (bebe.Estado == EstadoBebe.Activo)
+    public async Task ReactivarConInscripcionesAsync(Guid id, IReadOnlyList<SeleccionRestauracionDto> seleccion,
+        Guid usuarioId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        var bloqueados = await db.Bebes.FromSqlInterpolated($"SELECT * FROM \"Bebes\" WHERE \"Id\"={id} FOR UPDATE").ToListAsync(ct);
+        var bebe = bloqueados.SingleOrDefault() ?? throw new InvalidOperationException("El bebé indicado no existe.");
+        var hoy = FechaArgentina.Hoy;
+        var ahora = DateTimeOffset.UtcNow;
+        if (seleccion.Count == 0)
         {
+            if (bebe.Estado != EstadoBebe.Activo)
+            {
+                bebe.Reactivar();
+                bebe.ModificadoUtc = ahora;
+                if (usuarioId != Guid.Empty) bebe.ModificadoPorUsuarioId = usuarioId;
+                await db.SaveChangesAsync(ct);
+            }
+            await tx.CommitAsync(ct);
             return;
         }
+        if (usuarioId == Guid.Empty || bebe.AlcanzoEdadMaxima(hoy))
+            throw new InvalidOperationException("No se puede restaurar la inscripción: usuario inválido o edad máxima alcanzada.");
+        if (seleccion.Select(x => x.Id).Distinct().Count() != seleccion.Count)
+            throw new InvalidOperationException("Hay inscripciones repetidas.");
 
+        var candidatas = await CandidatasRestauracionAsync(db, bebe, ct);
+        var restaurar = new List<Inscripcion>();
+        foreach (var elegida in seleccion)
+        {
+            var i = candidatas.SingleOrDefault(x => x.Id == elegida.Id && x.ModificadoUtc == elegida.ModificadoUtc)
+                ?? throw new InvalidOperationException("La inscripción cambió o sus horarios ya no están vigentes. Volvé a abrir la ventana.");
+            restaurar.Add(i);
+        }
+        var existentes = await db.Inscripciones.Where(x => x.BebeId == id &&
+            (x.Estado == EstadoInscripcion.Activa || x.Estado == EstadoInscripcion.Pausada)).ToListAsync(ct);
+        var intervalos = existentes.Select(x => (x.FechaInicio, x.FechaFin)).ToList();
+        foreach (var i in restaurar.OrderBy(x => x.FechaInicio))
+        {
+            var fin = FinRestaurado(i);
+            var desde = i.FechaInicio > hoy ? i.FechaInicio : hoy;
+            if (bebe.AlcanzoEdadMaxima(desde)) throw new InvalidOperationException("El bebé supera la edad máxima al iniciar este ciclo.");
+            if (intervalos.Any(x => x.FechaInicio <= (fin ?? DateOnly.MaxValue) && (x.FechaFin ?? DateOnly.MaxValue) >= i.FechaInicio))
+                throw new InvalidOperationException("La inscripción se superpone con otra vigente o seleccionada. No se guardó ningún cambio.");
+            intervalos.Add((i.FechaInicio, fin));
+            if (i.EstadoAntesBaja != EstadoInscripcion.Pausada)
+            {
+                foreach (var it in i.Turnos)
+                {
+                    var t = it.Turno;
+                    // Validación conservadora: cuenta las plazas fijas de otros alumnos y reservas de ciclo
+                    // que se superponen con el período a recuperar. No usa vacantes temporales por aviso.
+                    var hasta = fin ?? DateOnly.MaxValue;
+                    if (t.VigenteHasta.HasValue && t.VigenteHasta.Value < hasta) hasta = t.VigenteHasta.Value;
+                    if (t.CicloLectivo != null && t.CicloLectivo.FechaFin < hasta) hasta = t.CicloLectivo.FechaFin;
+                    var otros = await db.InscripcionesTurnos.Where(x => x.TurnoId == t.Id && x.Inscripcion.BebeId != id
+                        && x.Inscripcion.Bebe.Estado == EstadoBebe.Activo && x.Inscripcion.Estado == EstadoInscripcion.Activa
+                        && x.Inscripcion.FechaInicio <= hasta && (!x.Inscripcion.FechaFin.HasValue || x.Inscripcion.FechaFin >= desde))
+                        .Select(x => x.Inscripcion.BebeId).Distinct().ToListAsync(ct);
+                    var reservas = await db.ReservasVacantesCiclo.Where(x => x.TurnoId == t.Id && x.BebeId != id
+                        && x.Bebe.Estado == EstadoBebe.Activo && x.Estado != EstadoReservaVacanteCiclo.Cancelada
+                        && x.CicloLectivo.FechaInicio <= hasta && x.CicloLectivo.FechaFin >= desde)
+                        .Select(x => x.BebeId).Distinct().ToListAsync(ct);
+                    if (otros.Concat(reservas).Distinct().Count() >= t.Cupo)
+                        throw new InvalidOperationException($"El horario {t.DiaSemana} {t.HoraInicio:HH:mm} no tiene cupo fijo suficiente. No se guardó ningún cambio.");
+                }
+            }
+            i.Estado = i.EstadoAntesBaja ?? EstadoInscripcion.Activa;
+            i.FechaFin = fin;
+            i.EstadoAntesBaja = null;
+            i.FechaFinAntesBaja = null;
+            i.BajaRegistradaUtc = null;
+            i.ModificadoUtc = ahora;
+            i.ModificadoPorUsuarioId = usuarioId;
+        }
         bebe.Reactivar();
-
+        bebe.ModificadoUtc = ahora;
+        bebe.ModificadoPorUsuarioId = usuarioId;
+        var actual = restaurar.FirstOrDefault(x => x.Estado == EstadoInscripcion.Activa && x.FechaInicio <= hoy);
+        if (actual != null) bebe.NivelActualId = actual.Turnos.First().Turno.NivelId;
         await db.SaveChangesAsync(ct);
+
+        // Comprobar además las clases futuras ya generadas, con reservas temporales y recuperos.
+        foreach (var i in restaurar.Where(x => x.Estado == EstadoInscripcion.Activa))
+        {
+            var ids = i.Turnos.Select(x => x.TurnoId).ToList();
+            var desde = i.FechaInicio > hoy ? i.FechaInicio : hoy;
+            var hasta = i.FechaFin ?? DateOnly.MaxValue;
+            var sesiones = await db.SesionesClase.AsNoTracking().Where(x => ids.Contains(x.TurnoId)
+                && x.Estado == EstadoSesionClase.Programada && x.Fecha >= desde && x.Fecha <= hasta).ToListAsync(ct);
+            var ocupaciones = await CalculadoraCupoSesion.CalcularAsync(db, sesiones, ct);
+            if (sesiones.Any(s => ocupaciones[s.Id].Esperados - ocupaciones[s.Id].AusentesConAviso > s.Cupo))
+                throw new InvalidOperationException("Alguna clase futura supera su cupo al restaurar la inscripción. No se guardó ningún cambio.");
+        }
+        await generadorCierres.GenerarProgramadosParaBebesAsync(db, [id], ct);
+        await tx.CommitAsync(ct);
+        logger.LogInformation("Inscripciones restauradas del bebé {BebeId}: {Inscripciones}; usuario {UsuarioId}",
+            id, string.Join(",", restaurar.Select(x => x.Id)), usuarioId);
     }
 
     // =========================================================
