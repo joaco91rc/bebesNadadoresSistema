@@ -146,7 +146,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({id: $(\"Tomar mensaje\").first().json.mensaje.id, enviado: false}) }}",
+        "jsonBody": "={{ JSON.stringify({\n  id: $(\"Tomar mensaje\").first().json.mensaje.id,\n  enviado: false,\n  motivo: String(typeof $json.error === \"string\" ? $json.error : ($json.error?.message ?? $json.message ?? \"\")).slice(0, 2000),\n  codigo: String($json.error?.responseCode ?? $json.error?.statusCode ?? $json.error?.code ?? $json.responseCode ?? $json.statusCode ?? $json.code ?? \"\").slice(0, 40),\n  etapa: $(\"Enviar correo\").isExecuted ? \"envio\" : \"preparacion\",\n  ejecucion: String($execution.id ?? \"\")\n}) }}",
         "options": {}
       },
       "retryOnFail": true,

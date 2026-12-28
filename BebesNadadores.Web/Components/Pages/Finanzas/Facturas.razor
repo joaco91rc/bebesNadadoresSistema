@@ -118,6 +118,9 @@
     <section><small>REVISAR ALUMNOS</small><strong>@filas.Count(x => x.Vinculada && x.Alumnos.Count == 0)</strong>
     </section>
     <section><small>ENVIADAS</small><strong>@filas.Count(x => x.Estado == "Enviado")</strong></section>
+    <section class="fiscal-errors-stat"><small>ERRORES DE ENVÍO</small><strong>@filas.Count(x => x.Estado == "Error")</strong>
+        <button type="button" disabled="@ocupado" @onclick='()=>estado="Error"'>Ver errores</button>
+    </section>
 </div>
 <div class="fiscal-panel">
     <div class="fiscal-toolbar"><input placeholder="Buscar alumno, responsable, CUIT o factura…" @bind="buscar"
@@ -186,7 +189,22 @@
                                             @onclick="()=>AbrirAlumnos(f)">@(f.Alumnos.Count == 0 ? "Confirmar alumnos" : "Editar alumnos")</button>
                                 }
                             </td>
-                            <td><span class="fiscal-status">@f.Estado</span></td>
+                            <td class="fiscal-state-cell">
+                                <span class="fiscal-status @(f.Estado == "Error" ? "fiscal-status--error" : "")">@f.Estado</span>
+                                @if (f.Estado == "Error")
+                                {
+                                    <button type="button" class="fiscal-error-link" @onclick="()=>facturaDetalle=f">Ver motivo</button>
+                                    <small class="fiscal-state-reason">@DetalleEstado(f)</small>
+                                }
+                                else if (f.Estado == "Pendiente")
+                                {
+                                    <small class="fiscal-state-reason">@DetalleEstado(f)</small>
+                                }
+                                else if (f.Estado == "EnProceso")
+                                {
+                                    <small>Esperando confirmación de n8n</small>
+                                }
+                            </td>
                             <td><a href="@($"/facturas/archivo/{f.Id}")" target="_blank" rel="noopener">PDF</a>
                                 @if (f.Estado == "Pendiente")
                                 {
@@ -203,6 +221,22 @@
         <p>Vista de las últimas 2.000 facturas. Enviado significa aceptado por SMTP, no confirma recepción o lectura. No
             se reintentan automáticamente errores ni envíos de resultado incierto.</p>
         </div>
+        @if (facturaDetalle != null)
+        {
+            <div class="fiscal-overlay">
+                <section class="fiscal-dialog fiscal-error-dialog" role="dialog" aria-modal="true" aria-label="Detalle del error de envío">
+                    <h2>Error de envío</h2>
+                    <p><strong>@facturaDetalle.Comprobante</strong> · @facturaDetalle.Fecha.ToString("dd/MM/yyyy")</p>
+                    <p>Destinatario: @(facturaDetalle.Destinatario ?? "Sin vincular")</p>
+                    <div class="fiscal-error-message" role="alert">@DetalleEstado(facturaDetalle)</div>
+                    <p>Verificá el resultado antes de intentar otro envío. El error no implica necesariamente que el proveedor no haya aceptado el correo.</p>
+                    <div class="fiscal-toolbar">
+                        <a href="@($"/facturas/archivo/{facturaDetalle.Id}")" target="_blank" rel="noopener">Ver PDF</a>
+                        <button type="button" @onclick="()=>facturaDetalle=null">Cerrar</button>
+                    </div>
+                </section>
+            </div>
+        }
         @if (vinculo != null)
         {
             <div class="fiscal-overlay">
@@ -290,7 +324,17 @@
     private string mes = "", emisorFiltro = "";
     private bool ocupado, recordar, verificado, confirmar;
     private string? mensaje;
-    private FacturaFila? vinculo, facturaAlumnos;
+    private FacturaFila? vinculo, facturaAlumnos, facturaDetalle;
+    private static string DetalleEstado(FacturaFila f)
+    {
+        if (f.Estado == "Error")
+            return f.MotivoEstado ?? "Error anterior sin detalle registrado. Consultá las ejecuciones de n8n y los registros de la aplicación.";
+        if (!f.Vinculada) return "Falta identificar un destinatario fiscal autorizado.";
+        if (f.Alumnos.Count == 0) return "Falta asociar alumnos.";
+        if (!f.TienePagosConciliados) return "Falta conciliar el pago con esta factura.";
+        if (!string.IsNullOrWhiteSpace(f.MotivoEstado)) return "Última validación: " + f.MotivoEstado;
+        return "Pendiente de envío.";
+    }
     private List<AlumnoFiscal> opcionesAlumnos = [];
     private HashSet<Guid> alumnosElegidos = [];
     private string? errorAlumnos;
@@ -450,7 +494,7 @@ ex)
         if (!confirmar || !enviosHabilitados) return; ocupado = true; try
         {
             var total = seleccion.Count; var
-n = await Servicio.EncolarAsync(seleccion); mensaje = n == total ? $"{n} facturas agregadas a la cola." : $"{n} de {total} facturas agregadas a la cola. Revisá el destinatario y los alumnos de las restantes."; seleccion.Clear(); confirmar = false; await
+n = await Servicio.EncolarAsync(seleccion); mensaje = n == total ? $"{n} facturas agregadas a la cola." : $"{n} de {total} facturas agregadas a la cola. Revisá el motivo que aparece junto al estado de las restantes."; seleccion.Clear(); confirmar = false; await
 Cargar();
         }
         catch { mensaje = "No se pudo completar la cola. Actualizá la pantalla antes de volver a intentar."; }

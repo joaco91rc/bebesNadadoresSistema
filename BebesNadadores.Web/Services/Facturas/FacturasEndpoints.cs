@@ -4,7 +4,7 @@ using BebesNadadores.Web.Authorization;
 namespace BebesNadadores.Web.Services.Facturas;
 public static class FacturasEndpoints
 {
-    public sealed record Resultado(Guid Id,bool Enviado);
+    public sealed record Resultado(Guid Id,bool Enviado,string? Motivo=null,string? Codigo=null,string? Etapa=null,string? Ejecucion=null);
     public static void MapFacturas(this WebApplication app)
     {
         app.MapGet("/facturas/archivo/{id:guid}",async (Guid id,FacturasService s,HttpContext h)=>{
@@ -22,6 +22,6 @@ public static class FacturasEndpoints
             return await next(context);
         });
         g.MapPost("/tomar",async(FacturasService s)=>Results.Ok(new {mensaje=await s.TomarAsync()}));
-        g.MapPost("/resultado",async(Resultado r,FacturasService s)=>{await s.ResultadoAsync(r.Id,r.Enviado);return Results.Ok();});
+        g.MapPost("/resultado",async(Resultado r,FacturasService s)=>{await s.ResultadoAsync(r.Id,r.Enviado,r.Motivo,r.Codigo,r.Etapa,r.Ejecucion);return Results.Ok();});
     }
 }

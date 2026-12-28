@@ -24,6 +24,8 @@ public sealed class FacturaFila
     public decimal Importe {get;set;}
     public string Cae {get;set;} = "";
     public string Estado {get;set;} = "";
+    public string? MotivoEstado {get;set;}
+    public bool TienePagosConciliados {get;set;}
     public Guid? ResponsableId {get;set;}
     public Guid? IdentidadBebeId {get;set;}
     public Guid? BebeId {get;set;}
@@ -443,7 +445,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         foreach(var id in ids)
             await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO \"FacturasFiscalesBebes\" (\"FacturaId\",\"BebeId\") VALUES ({factura},{id})");
         Guid? unico=ids.Length==1?ids[0]:null;
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"BebeId\"={unico} WHERE \"Id\"={factura}");
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"BebeId\"={unico},\"MotivoEstado\"=CASE WHEN \"Estado\"='Pendiente' THEN NULL ELSE \"MotivoEstado\" END WHERE \"Id\"={factura}");
     }
     // El pago conserva el importe efectivamente cobrado (incluido cualquier descuento).
     // No adivinar por tarifa vigente, orden de importación ni cantidad de hermanos.
@@ -538,25 +540,28 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         await ReemplazarAlumnosAsync(db,factura,ids);
         await tx.CommitAsync();
     }
-    private async Task<bool> DestinoVigenteAsync(AppDbContext db,FacturaFila f)
+    private async Task<string?> MotivoBloqueoAsync(AppDbContext db,FacturaFila f)
     {
-        if(f.Alumnos.Count==0)return false;
+        if(f.Alumnos.Count==0)return "Falta asociar los alumnos incluidos en la factura.";
         var candidatos=await CandidatosAsync(db,f.Receptor,f.IdentidadBebeId,f.ResponsableId);
-        if(f.Alumnos.Any(a=>!candidatos.Any(c=>c.Id==a.BebeId)))return false;
+        if(f.Alumnos.Any(a=>!candidatos.Any(c=>c.Id==a.BebeId)))return "Uno o más alumnos ya no corresponden al titular fiscal.";
         var evidencia=await db.Database.SqlQuery<Guid>($"""
             SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos" WHERE "FacturaId"={f.Id}
             """).ToListAsync();
         // No enviar una factura solo por identificar al bebé: exigimos
         // conciliación fiscal con uno o más pagos reales y vigentes.
-        if(evidencia.Count==0)return false;
+        if(evidencia.Count==0)return "No hay pagos conciliados con esta factura. Revisá el importe, la fecha y los pagos del alumno.";
         if(evidencia.Count>0)
         {
             var pagos=await db.Pagos.AsNoTracking().Where(p=>evidencia.Contains(p.Id) && p.AnuladoUtc==null)
                 .Select(p=>new {p.BebeId,p.Importe}).ToListAsync();
-            if(pagos.Count!=evidencia.Count || pagos.Sum(p=>p.Importe)!=f.Importe ||
-                !pagos.Select(p=>p.BebeId).ToHashSet().SetEquals(f.Alumnos.Select(a=>a.BebeId)))return false;
+            if(pagos.Count!=evidencia.Count)return "Uno o más pagos vinculados fueron anulados o ya no existen.";
+            if(pagos.Sum(p=>p.Importe)!=f.Importe)return "El total de los pagos vinculados no coincide con el importe de la factura.";
+            if(!pagos.Select(p=>p.BebeId).ToHashSet().SetEquals(f.Alumnos.Select(a=>a.BebeId)))
+                return "Los pagos vinculados no corresponden a todos los alumnos seleccionados.";
         }
-        return await ActualizarDestinoVigenteAsync(db,f);
+        return await ActualizarDestinoVigenteAsync(db,f)
+            ? null : "El destinatario fiscal no está autorizado, no tiene un correo válido o existen destinatarios incompatibles. Revisá los datos fiscales y el contacto principal.";
     }
     // Sólo modifica la proyección en memoria. Se persiste al encolar o entregar a n8n,
     // nunca se sobreescribe el destinatario histórico de una factura enviada.
@@ -685,7 +690,8 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         return "Comprobante ya existente con PDF diferente: revisar. No se reemplazó.";
     }
     private const string ColumnasFactura="""
-        SELECT "Id","Emisor","Tipo","Punto","Numero","Receptor","Fecha","Importe","Cae","Estado","ResponsableId","Destinatario","ResponsableNombre","EnviadoUtc","Contrastada","IdentidadBebeId","BebeId" FROM "FacturasFiscales"
+        SELECT "Id","Emisor","Tipo","Punto","Numero","Receptor","Fecha","Importe","Cae","Estado","ResponsableId","Destinatario","ResponsableNombre","EnviadoUtc","Contrastada","IdentidadBebeId","BebeId","MotivoEstado",
+        EXISTS (SELECT 1 FROM "FacturasFiscalesPagos" fp WHERE fp."FacturaId"="FacturasFiscales"."Id") AS "TienePagosConciliados" FROM "FacturasFiscales"
         """;
     private static async Task CargarAlumnosAsync(AppDbContext db,List<FacturaFila> filas)
     {
@@ -791,8 +797,14 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
     {
         if(!await EnviosHabilitadosAsync(db))return false;
         var f=await LeerFacturaAsync(db,id,true);
-        if(f==null || f.Estado!="Pendiente" || !await DestinoVigenteAsync(db,f))return false;
-        return (await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='EnCola',\"Destinatario\"={f.Destinatario},\"ResponsableNombre\"={f.ResponsableNombre} WHERE \"Id\"={id} AND \"Estado\"='Pendiente' AND \"ResponsableId\" IS NOT DISTINCT FROM {f.ResponsableId} AND \"IdentidadBebeId\" IS NOT DISTINCT FROM {f.IdentidadBebeId} AND EXISTS (SELECT 1 FROM \"FacturasFiscalesBebes\" WHERE \"FacturaId\"={id}) AND EXISTS (SELECT 1 FROM \"FacturasFiscalesPagos\" WHERE \"FacturaId\"={id}) AND EXISTS (SELECT 1 FROM \"ConfiguracionComunicaciones\" WHERE \"Tipo\"='facturas' AND \"Habilitada\")"))==1;
+        if(f==null || f.Estado!="Pendiente")return false;
+        var motivo=await MotivoBloqueoAsync(db,f);
+        if(motivo!=null)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"MotivoEstado\"={motivo} WHERE \"Id\"={id} AND \"Estado\"='Pendiente'");
+            return false;
+        }
+        return (await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='EnCola',\"MotivoEstado\"=NULL,\"Destinatario\"={f.Destinatario},\"ResponsableNombre\"={f.ResponsableNombre} WHERE \"Id\"={id} AND \"Estado\"='Pendiente' AND \"ResponsableId\" IS NOT DISTINCT FROM {f.ResponsableId} AND \"IdentidadBebeId\" IS NOT DISTINCT FROM {f.IdentidadBebeId} AND EXISTS (SELECT 1 FROM \"FacturasFiscalesBebes\" WHERE \"FacturaId\"={id}) AND EXISTS (SELECT 1 FROM \"FacturasFiscalesPagos\" WHERE \"FacturaId\"={id}) AND EXISTS (SELECT 1 FROM \"ConfiguracionComunicaciones\" WHERE \"Tipo\"='facturas' AND \"Habilitada\")"))==1;
     }
     public async Task<byte[]?> PdfAsync(Guid id)
     {
@@ -804,24 +816,29 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         if(!Habilitado)return null;
         await using var db=await factory.CreateDbContextAsync();
         var ids=await db.Database.SqlQueryRaw<Guid>("""
-            UPDATE "FacturasFiscales" SET "Estado"='EnProceso' WHERE "Id"=(SELECT "Id" FROM "FacturasFiscales" WHERE "Estado"='EnCola' AND EXISTS (SELECT 1 FROM "ConfiguracionComunicaciones" WHERE "Tipo"='facturas' AND "Habilitada") ORDER BY "Fecha","Numero" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "Id" AS "Value"
+            UPDATE "FacturasFiscales" SET "Estado"='EnProceso',"MotivoEstado"=NULL WHERE "Id"=(SELECT "Id" FROM "FacturasFiscales" WHERE "Estado"='EnCola' AND EXISTS (SELECT 1 FROM "ConfiguracionComunicaciones" WHERE "Tipo"='facturas' AND "Habilitada") ORDER BY "Fecha","Numero" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "Id" AS "Value"
             """).ToListAsync();
         if(ids.Count==0)return null;
         var id=ids[0];
+        var etapa="Validación de destinatario y pagos";
         try
         {
             var f=await LeerFacturaAsync(db,id);
-            if(f==null || !await DestinoVigenteAsync(db,f))
+            var motivo=f==null?"No se encontró la factura.":await MotivoBloqueoAsync(db,f);
+            if(motivo!=null)
             {
-                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='Pendiente' WHERE \"Id\"={id} AND \"Estado\"='EnProceso'");
+                await DevolverPendienteAsync(db,id,motivo);
                 return null;
             }
+            etapa="Lectura del PDF fiscal";
             var pdf=await PdfAsync(id);
             if(pdf==null || pdf.Length==0) throw new InvalidOperationException("Factura sin PDF.");
+            etapa="Lectura de los pagos conciliados";
             var pagos=await db.Database.SqlQuery<Guid>($"""
                 SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos" WHERE "FacturaId"={id} ORDER BY "PagoId"
                 """).ToListAsync();
             if(pagos.Count==0) throw new InvalidOperationException("Factura sin pagos conciliados.");
+            etapa="Generación de los comprobantes de pago";
             var adjuntos=new List<AdjuntoComprobanteFactura>();
             foreach(var pagoId in pagos)
             {
@@ -833,14 +850,18 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
                 adjuntos.Add(new(nombre,Convert.ToBase64String(recibo.Value.Contenido)));
             }
             // Verificar nuevamente los vínculos y el destinatario tras generar los PDF.
+            etapa="Revalidación de los vínculos fiscales";
             var vigente=await LeerFacturaAsync(db,id);
             var pagosActuales=await db.Database.SqlQuery<Guid>($"""
                 SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos" WHERE "FacturaId"={id} ORDER BY "PagoId"
                 """).ToListAsync();
-            if(vigente==null || vigente.Estado!="EnProceso" || !pagos.SequenceEqual(pagosActuales)
-                || !await DestinoVigenteAsync(db,vigente))
+            if(vigente==null || vigente.Estado!="EnProceso")return null;
+            motivo=!pagos.SequenceEqual(pagosActuales)
+                ? "Los pagos asociados cambiaron durante la preparación. Revisá la conciliación."
+                : await MotivoBloqueoAsync(db,vigente);
+            if(motivo!=null)
             {
-                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='Pendiente' WHERE \"Id\"={id} AND \"Estado\"='EnProceso'");
+                await DevolverPendienteAsync(db,id,motivo);
                 return null;
             }
             if(!await EnviosHabilitadosAsync(db))
@@ -857,13 +878,23 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         {
             // Todavía no se entregó el mensaje a n8n: ningún correo fue enviado desde esta preparación.
             logger.LogWarning("No se pudo preparar la documentación fiscal {FacturaId}: {TipoError}",id,ex.GetType().Name);
-            await ResultadoAsync(id,false);
+            var detalle=ex is InvalidOperationException && ex.Message is
+                ("Factura sin PDF." or "Factura sin pagos conciliados." or "No se pudo generar un comprobante de pago vigente.")
+                ? ex.Message : "No se pudo completar esta etapa. Revisá los registros del servidor.";
+            await RegistrarResultadoAsync(id,false,$"{etapa}: {detalle} No se entregó el correo a n8n.");
             return null;
         }
     }
-    public async Task ResultadoAsync(Guid id,bool enviado)
+    private static Task<int> DevolverPendienteAsync(AppDbContext db,Guid id,string motivo)
+        =>db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"='Pendiente',\"MotivoEstado\"={motivo} WHERE \"Id\"={id} AND \"Estado\"='EnProceso'");
+
+    public Task ResultadoAsync(Guid id,bool enviado,string? motivo=null,string? codigo=null,string? etapa=null,string? ejecucion=null)
+        => RegistrarResultadoAsync(id,enviado,enviado?null:DiagnosticoEnvioFactura.Describir(motivo,codigo,etapa,ejecucion));
+
+    private async Task RegistrarResultadoAsync(Guid id,bool enviado,string? motivo)
     {
         await using var db=await factory.CreateDbContextAsync();
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"={(enviado?"Enviado":"Error")},\"EnviadoUtc\"=CASE WHEN {enviado} THEN CURRENT_TIMESTAMP ELSE NULL END WHERE \"Id\"={id} AND \"Estado\"='EnProceso'");
+        var n=await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"Estado\"={(enviado?"Enviado":"Error")},\"MotivoEstado\"={motivo},\"EnviadoUtc\"=CASE WHEN {enviado} THEN CURRENT_TIMESTAMP ELSE NULL END WHERE \"Id\"={id} AND \"Estado\"='EnProceso'");
+        if(n==1 && !enviado)logger.LogWarning("Factura fiscal {FacturaId}: {Motivo}",id,motivo);
     }
 }
