@@ -226,55 +226,6 @@ else if (_legajo is not null)
 
         </section>
 
-        <section class="profile-observaciones @(!string.IsNullOrWhiteSpace(_legajo.Observaciones) ? "has-observaciones" : "")" aria-labelledby="perfil-observaciones-titulo">
-            <div class="profile-observaciones-header">
-                <div class="profile-observaciones-title">
-                    <MudIcon Icon="@Icons.Material.Filled.Assignment" Size="Size.Small" />
-                    <h2 id="perfil-observaciones-titulo">Observaciones del bebé</h2>
-                </div>
-                @if (_puedeGestionar && !_editandoObservaciones)
-                {
-                    <button type="button" class="hero-action-button" @onclick="AbrirObservaciones">
-                        <MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" />
-                        @(string.IsNullOrWhiteSpace(_legajo.Observaciones) ? "Agregar" : "Editar")
-                    </button>
-                }
-            </div>
-            @if (_editandoObservaciones && _puedeGestionar)
-            {
-                <label for="perfil-observaciones">Anotaciones relevantes para el equipo</label>
-                <textarea id="perfil-observaciones" rows="4" maxlength="@MaxObservaciones"
-                          @bind="_textoObservaciones" @bind:event="oninput" disabled="@_guardandoObservaciones"
-                          placeholder="Ej.: alergias informadas por la familia, cuidados especiales, indicaciones para las clases…"></textarea>
-                <div class="profile-observaciones-footer">
-                    <span class="profile-observaciones-count">@(_textoObservaciones.Length) / @MaxObservaciones</span>
-                    <div class="profile-observaciones-actions">
-                        <button type="button" class="hero-action-button" disabled="@_guardandoObservaciones" @onclick="CancelarObservaciones">Cancelar</button>
-                        <button type="button" class="hero-action-button success" disabled="@_guardandoObservaciones" @onclick="GuardarObservacionesAsync">
-                            <MudIcon Icon="@Icons.Material.Filled.Save" Size="Size.Small" />
-                            @(_guardandoObservaciones ? "Guardando…" : "Guardar observaciones")
-                        </button>
-                    </div>
-                </div>
-                @if (!string.IsNullOrWhiteSpace(_errorObservaciones))
-                {
-                    <p class="profile-observaciones-error" role="alert">@_errorObservaciones</p>
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(_legajo.Observaciones))
-            {
-                <div class="profile-observaciones-texto">@_legajo.Observaciones</div>
-            }
-            else
-            {
-                <p class="profile-observaciones-vacio">Sin observaciones registradas.</p>
-            }
-            @if (!_editandoObservaciones && _observacionesGuardadas)
-            {
-                <p class="profile-observaciones-ok" role="status">Observaciones guardadas.</p>
-            }
-        </section>
-
         <HistorialBebePanel BebeId="@BebeId" />
 
 
@@ -325,6 +276,17 @@ else if (_legajo is not null)
             </button>
 
 
+            <button type="button" class="@TabCss(TabLegajo.Observaciones)" @onclick="() => _tab = TabLegajo.Observaciones"
+                    aria-label="@(string.IsNullOrWhiteSpace(_legajo.Observaciones) ? "Observaciones" : "Observaciones: hay anotaciones registradas")">
+                <MudIcon Icon="@Icons.Material.Filled.Assignment" Size="Size.Small" />
+                Observaciones
+                @if (!string.IsNullOrWhiteSpace(_legajo.Observaciones))
+                {
+                    <span class="observaciones-tab-indicator" title="Tiene observaciones" aria-hidden="true"></span>
+                }
+            </button>
+
+
             <button class="@TabCss(TabLegajo.Asistencia)" @onclick="() => AbrirConsulta(TabLegajo.Asistencia)">
 
                 <MudIcon Icon="@Icons.Material.Filled.FactCheck" Size="Size.Small" />
@@ -372,6 +334,59 @@ else if (_legajo is not null)
         @* =====================================================
            RESUMEN
            ===================================================== *@
+
+        @if (_tab == TabLegajo.Observaciones)
+        {
+            <section class="profile-observaciones @(!string.IsNullOrWhiteSpace(_legajo.Observaciones) ? "has-observaciones" : "")" aria-labelledby="perfil-observaciones-titulo">
+                <div class="profile-observaciones-header">
+                    <div class="profile-observaciones-title">
+                        <MudIcon Icon="@Icons.Material.Filled.Assignment" Size="Size.Small" />
+                        <h2 id="perfil-observaciones-titulo">Observaciones del bebé</h2>
+                    </div>
+                    @if (_puedeGestionar && !_editandoObservaciones)
+                    {
+                        <button type="button" class="hero-action-button" @onclick="AbrirObservaciones">
+                            <MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" />
+                            @(string.IsNullOrWhiteSpace(_legajo.Observaciones) ? "Agregar" : "Editar")
+                        </button>
+                    }
+                </div>
+                @if (_editandoObservaciones && _puedeGestionar)
+                {
+                    <label for="perfil-observaciones">Anotaciones relevantes para el equipo</label>
+                    <textarea id="perfil-observaciones" rows="4" maxlength="@MaxObservaciones"
+                              @bind="_textoObservaciones" @bind:event="oninput" disabled="@_guardandoObservaciones"
+                              placeholder="Ej.: alergias informadas por la familia, cuidados especiales, indicaciones para las clases…"></textarea>
+                    <div class="profile-observaciones-footer">
+                        <span class="profile-observaciones-count">@(_textoObservaciones.Length) / @MaxObservaciones</span>
+                        <div class="profile-observaciones-actions">
+                            <button type="button" class="hero-action-button" disabled="@_guardandoObservaciones" @onclick="CancelarObservaciones">Cancelar</button>
+                            <button type="button" class="hero-action-button success" disabled="@_guardandoObservaciones" @onclick="GuardarObservacionesAsync">
+                                <MudIcon Icon="@Icons.Material.Filled.Save" Size="Size.Small" />
+                                @(_guardandoObservaciones ? "Guardando…" : "Guardar observaciones")
+                            </button>
+                        </div>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(_errorObservaciones))
+                    {
+                        <p class="profile-observaciones-error" role="alert">@_errorObservaciones</p>
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(_legajo.Observaciones))
+                {
+                    <div class="profile-observaciones-texto">@_legajo.Observaciones</div>
+                }
+                else
+                {
+                    <p class="profile-observaciones-vacio">Sin observaciones registradas.</p>
+                }
+                @if (!_editandoObservaciones && _observacionesGuardadas)
+                {
+                    <p class="profile-observaciones-ok" role="status">Observaciones guardadas.</p>
+                }
+            </section>
+        }
+
 
         @if (_tab == TabLegajo.Resumen)
         {
@@ -2143,7 +2158,8 @@ else if (_legajo is not null)
         _origenPrimeraClase = null;
         _consulta = null;
         _tab = string.Equals(TabInicial, "inscripcion", StringComparison.OrdinalIgnoreCase) ? TabLegajo.Inscripcion : TabLegajo.Resumen;
-        if (string.Equals(TabInicial, "asistencia", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Asistencia);
+        if (string.Equals(TabInicial, "observaciones", StringComparison.OrdinalIgnoreCase)) _tab = TabLegajo.Observaciones;
+        else if (string.Equals(TabInicial, "asistencia", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Asistencia);
         else if (string.Equals(TabInicial, "recuperos", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Recuperos);
         else if (string.Equals(TabInicial, "pagos", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Pagos);
         else if (string.Equals(TabInicial, "ausencias", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Ausencias);
@@ -2441,6 +2457,7 @@ else if (_legajo is not null)
         Responsables,
         Inscripcion,
         AptoMedico,
+        Observaciones,
         Asistencia,
         Recuperos,
         Pagos,
