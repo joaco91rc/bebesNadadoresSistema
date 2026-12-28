@@ -162,6 +162,7 @@ public sealed record BebeLegajoDto(
     decimal PagadoMesActual,
     IReadOnlyList<PagoLegajoDto> Pagos)
 {
+    public string? Observaciones { get; init; }
     public ProximaClaseLegajoDto? ClaseParaRegistrarAsistencia { get; init; }
     public ProximaClaseLegajoDto? PrimeraClaseReservada { get; init; }
     public DateOnly? PrimeraClaseRealizada { get; init; }

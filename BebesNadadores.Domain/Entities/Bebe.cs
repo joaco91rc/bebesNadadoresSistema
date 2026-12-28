@@ -12,6 +12,11 @@ public class Bebe : EntidadAuditable
     public Sexo Sexo { get; set; } = Sexo.NoInformado;
     public string? Dni { get; set; }
 
+    public const int LongitudMaximaObservaciones = 2000;
+
+    // Notas operativas del legajo; independientes del apto médico y de la inscripción.
+    public string? Observaciones { get; set; }
+
     /*
      * Declaración realizada por la familia.
      * Nullable permite distinguir registros históricos sin dato.

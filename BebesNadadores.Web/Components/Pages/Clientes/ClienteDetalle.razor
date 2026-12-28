@@ -226,6 +226,55 @@ else if (_legajo is not null)
 
         </section>
 
+        <section class="profile-observaciones @(!string.IsNullOrWhiteSpace(_legajo.Observaciones) ? "has-observaciones" : "")" aria-labelledby="perfil-observaciones-titulo">
+            <div class="profile-observaciones-header">
+                <div class="profile-observaciones-title">
+                    <MudIcon Icon="@Icons.Material.Filled.Assignment" Size="Size.Small" />
+                    <h2 id="perfil-observaciones-titulo">Observaciones del bebé</h2>
+                </div>
+                @if (_puedeGestionar && !_editandoObservaciones)
+                {
+                    <button type="button" class="hero-action-button" @onclick="AbrirObservaciones">
+                        <MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" />
+                        @(string.IsNullOrWhiteSpace(_legajo.Observaciones) ? "Agregar" : "Editar")
+                    </button>
+                }
+            </div>
+            @if (_editandoObservaciones && _puedeGestionar)
+            {
+                <label for="perfil-observaciones">Anotaciones relevantes para el equipo</label>
+                <textarea id="perfil-observaciones" rows="4" maxlength="@MaxObservaciones"
+                          @bind="_textoObservaciones" @bind:event="oninput" disabled="@_guardandoObservaciones"
+                          placeholder="Ej.: alergias informadas por la familia, cuidados especiales, indicaciones para las clases…"></textarea>
+                <div class="profile-observaciones-footer">
+                    <span class="profile-observaciones-count">@(_textoObservaciones.Length) / @MaxObservaciones</span>
+                    <div class="profile-observaciones-actions">
+                        <button type="button" class="hero-action-button" disabled="@_guardandoObservaciones" @onclick="CancelarObservaciones">Cancelar</button>
+                        <button type="button" class="hero-action-button success" disabled="@_guardandoObservaciones" @onclick="GuardarObservacionesAsync">
+                            <MudIcon Icon="@Icons.Material.Filled.Save" Size="Size.Small" />
+                            @(_guardandoObservaciones ? "Guardando…" : "Guardar observaciones")
+                        </button>
+                    </div>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(_errorObservaciones))
+                {
+                    <p class="profile-observaciones-error" role="alert">@_errorObservaciones</p>
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(_legajo.Observaciones))
+            {
+                <div class="profile-observaciones-texto">@_legajo.Observaciones</div>
+            }
+            else
+            {
+                <p class="profile-observaciones-vacio">Sin observaciones registradas.</p>
+            }
+            @if (!_editandoObservaciones && _observacionesGuardadas)
+            {
+                <p class="profile-observaciones-ok" role="status">Observaciones guardadas.</p>
+            }
+        </section>
+
         <HistorialBebePanel BebeId="@BebeId" />
 
 
@@ -2021,6 +2070,63 @@ else if (_legajo is not null)
         finally { _guardandoPrimeraClase = false; }
     }
 
+    private const int MaxObservaciones = BebesNadadores.Domain.Entities.Bebe.LongitudMaximaObservaciones;
+    private bool _editandoObservaciones, _guardandoObservaciones, _observacionesGuardadas;
+    private string _textoObservaciones = "";
+    private string? _observacionesOriginales, _errorObservaciones;
+
+    private void AbrirObservaciones()
+    {
+        if (!_puedeGestionar || _legajo is null || _guardandoObservaciones) return;
+        _observacionesOriginales = _legajo.Observaciones;
+        _textoObservaciones = _observacionesOriginales ?? "";
+        _errorObservaciones = null;
+        _observacionesGuardadas = false;
+        _editandoObservaciones = true;
+    }
+
+    private void CancelarObservaciones()
+    {
+        if (_guardandoObservaciones) return;
+        _editandoObservaciones = _observacionesGuardadas = false;
+        _errorObservaciones = _observacionesOriginales = null;
+        _textoObservaciones = "";
+    }
+
+    private async Task GuardarObservacionesAsync()
+    {
+        if (!_puedeGestionar || _legajo is null || !_editandoObservaciones || _guardandoObservaciones) return;
+
+        var bebeId = BebeId;
+        var texto = _textoObservaciones;
+        var original = _observacionesOriginales;
+        _guardandoObservaciones = true;
+        _errorObservaciones = null;
+        try
+        {
+            // La autorización se vuelve a comprobar en la acción de servidor.
+            await Permisos.ExigirAsync(PoliticasSistema.GestionAdministrativa);
+            var auth = await AuthPrimeraClase.GetAuthenticationStateAsync();
+            if (!Guid.TryParse(auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var usuarioId))
+                throw new InvalidOperationException("No se identificó al usuario actual.");
+
+            var guardado = await LegajoService.ActualizarObservacionesAsync(bebeId, texto, original, usuarioId);
+            if (BebeId == bebeId && _legajo is not null)
+            {
+                _legajo = _legajo with { Observaciones = guardado };
+                _editandoObservaciones = false;
+                _observacionesGuardadas = true;
+                _textoObservaciones = "";
+                _observacionesOriginales = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (BebeId == bebeId) _errorObservaciones = Errores.Mensaje(ex);
+        }
+        finally { _guardandoObservaciones = false; }
+    }
+
     private bool _puedeGestionar;
 
 
@@ -2043,6 +2149,9 @@ else if (_legajo is not null)
         else if (string.Equals(TabInicial, "ausencias", StringComparison.OrdinalIgnoreCase)) AbrirConsulta(TabLegajo.Ausencias);
         _mostrarBaja = false;
         _mostrarRestaurar = false;
+        _editandoObservaciones = _observacionesGuardadas = false;
+        _errorObservaciones = _observacionesOriginales = null;
+        _textoObservaciones = "";
         await CargarAsync();
     }
 

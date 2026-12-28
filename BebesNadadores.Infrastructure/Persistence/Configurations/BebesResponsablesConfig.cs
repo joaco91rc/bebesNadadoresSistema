@@ -16,6 +16,7 @@ public class BebeConfig : IEntityTypeConfiguration<Bebe>
         builder.Property(x => x.Apellido).HasMaxLength(100).IsRequired();
         builder.Property(x => x.Dni).HasMaxLength(20);
         builder.Property(x => x.MotivoBaja).HasMaxLength(300);
+        builder.Property(x => x.Observaciones).HasMaxLength(Bebe.LongitudMaximaObservaciones);
 
         // Nullable para no inventar respuestas en registros históricos.
         builder.Property(x => x.PermanecioHospitalMasDe5Dias);

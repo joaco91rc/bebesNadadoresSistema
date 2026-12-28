@@ -11,6 +11,34 @@ namespace BebesNadadores.Infrastructure.Services.Bebes;
 
 public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) : IBebeLegajoService
 {
+    public async Task<string?> ActualizarObservacionesAsync(
+        Guid bebeId, string? observaciones, string? observacionesAnteriores,
+        Guid usuarioId, CancellationToken ct = default)
+    {
+        if (bebeId == Guid.Empty || usuarioId == Guid.Empty)
+            throw new InvalidOperationException("No se identificó al alumno o al usuario.");
+
+        var texto = string.IsNullOrWhiteSpace(observaciones) ? null : observaciones.Trim();
+        if (texto is not null && texto.Length > Bebe.LongitudMaximaObservaciones)
+            throw new InvalidOperationException($"Las observaciones no pueden superar los {Bebe.LongitudMaximaObservaciones} caracteres.");
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var ahora = DateTimeOffset.UtcNow;
+        // Actualizar solamente las notas, para no pisar datos de ficha registrados en paralelo.
+        // Comprobar además el valor original para no sobrescribir una nota editada por otro usuario.
+        var modificados = await db.Bebes
+            .Where(b => b.Id == bebeId && b.Observaciones == observacionesAnteriores)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(b => b.Observaciones, texto)
+                .SetProperty(b => b.ModificadoUtc, (DateTimeOffset?)ahora)
+                .SetProperty(b => b.ModificadoPorUsuarioId, (Guid?)usuarioId), ct);
+
+        if (modificados != 1)
+            throw new InvalidOperationException("Las observaciones cambiaron o el legajo ya no existe. Actualizá la ficha antes de guardar.");
+
+        return texto;
+    }
+
     public async Task<BebeLegajoDto?> ObtenerAsync(Guid bebeId, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -303,7 +331,8 @@ public sealed class BebeLegajoService(IDbContextFactory<AppDbContext> factory) :
             recuperacionesDto,
             pagadoMesActual,
             pagosDto
-        ) { ClaseParaRegistrarAsistencia = bebe.Estado == EstadoBebe.Activo ? claseParaRegistrarAsistencia : null,
+        ) { Observaciones = bebe.Observaciones,
+            ClaseParaRegistrarAsistencia = bebe.Estado == EstadoBebe.Activo ? claseParaRegistrarAsistencia : null,
             PrimeraClaseReservada = primeraDto, PrimeraClaseRealizada = primeraRealizada,
             TieneClaseRealizada = tieneClaseRealizada, PrimeraClaseReservadaSesionId = primera?.SesionClaseId, PrimeraClasePorReprogramar = pendientePrimera };
     }

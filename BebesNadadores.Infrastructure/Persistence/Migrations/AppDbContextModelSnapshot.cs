@@ -228,6 +228,10 @@ namespace BebesNadadores.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("Observaciones")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
                     b.Property<bool?>("PermanecioHospitalMasDe5Dias")
                         .HasColumnType("boolean");
 
