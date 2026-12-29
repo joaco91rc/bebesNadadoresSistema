@@ -69,3 +69,17 @@
 .fiscal-pago-elegido{background:rgba(39,184,230,.13)}
 .fiscal-conciliacion-dialog>small{color:var(--mud-palette-text-secondary);line-height:1.4}
 @media(max-width:700px){.fiscal-conciliacion-totales{grid-template-columns:1fr}.fiscal-pagos-table{max-height:30vh}.fiscal-conciliacion-dialog{padding:12px}.fiscal-conciliacion-totales strong{font-size:1.1rem}}
+
+/* Agrupación familiar y descuento de conciliación. */
+.fiscal-conciliacion-totales{grid-template-columns:repeat(4,minmax(0,1fr))}
+.fiscal-grupo-alumnos,.fiscal-descuento{border:1px solid rgba(80,145,180,.32);border-radius:10px;padding:12px;display:grid;gap:8px}
+.fiscal-grupo-opciones{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;max-height:160px;overflow:auto}
+.fiscal-grupo-alumnos>small,.fiscal-descuento>small{font-size:.8rem;color:var(--mud-palette-text-secondary);line-height:1.4}
+.fiscal-descuento{grid-template-columns:minmax(160px,250px) minmax(0,1fr);align-items:start}
+.fiscal-descuento>div{display:grid;gap:6px}
+.fiscal-descuento>small{grid-column:1/-1}
+.fiscal-descuento input{width:100%;min-width:0}
+@media(max-width:850px){.fiscal-conciliacion-totales{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){.fiscal-descuento{grid-template-columns:1fr}.fiscal-conciliacion-totales strong{font-size:1rem}}
+.fiscal-descuento-motivo{grid-column:1/-1}
+.fiscal-descuento select{width:100%;min-width:0}

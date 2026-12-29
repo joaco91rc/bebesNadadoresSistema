@@ -26,6 +26,11 @@ public sealed class FacturaFila
     public string Estado {get;set;} = "";
     public string? MotivoEstado {get;set;}
     public bool TienePagosConciliados {get;set;}
+    public decimal DescuentoConciliacion {get;set;}
+    public bool DescuentoConciliacionSuma {get;set;}
+    public string? MotivoDescuentoConciliacion {get;set;}
+    public Guid? DescuentoConciliacionUsuarioId {get;set;}
+    public DateTimeOffset? DescuentoConciliacionUtc {get;set;}
     public Guid? ResponsableId {get;set;}
     public Guid? IdentidadBebeId {get;set;}
     public Guid? BebeId {get;set;}
@@ -419,24 +424,59 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
     private static Task<List<IdentidadBebeFiscal>> CoincidenciasBebeAsync(AppDbContext db,string doc)
         => db.Database.SqlQuery<IdentidadBebeFiscal>($"SELECT * FROM \"BebesIdentidadesFiscalesVigentes\" WHERE \"Documento\"={doc}").ToListAsync();
     private static bool DestinosCoincidentes(List<IdentidadBebeFiscal> matches) => matches.Count>0 && matches.All(x=>x.ListoParaFacturar) && matches.Select(x=>x.Email.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count()==1;
-    private async Task<List<AlumnoFiscal>> CandidatosAsync(AppDbContext db,string receptor,Guid? identidad,Guid? responsable)
+    private async Task<List<AlumnoFiscal>> CandidatosAsync(AppDbContext db,string receptor,Guid? identidad,Guid? responsable,bool incluirFamilia=false)
     {
         if(identidad!=null)
         {
             var coincidencias=await db.Database.SqlQuery<IdentidadBebeFiscal>($"SELECT * FROM \"BebesIdentidadesFiscalesVigentes\" WHERE \"Documento\"={receptor}").ToListAsync();
             var ids=coincidencias.Select(x=>x.BebeId).Distinct().ToArray();
+            if(incluirFamilia)
+                ids=(await AlumnosAutorizadosFamiliaAsync(db,coincidencias,identidad.Value)).ToArray();
             return await db.Bebes.AsNoTracking().Where(b=>ids.Contains(b.Id)).OrderBy(b=>b.Apellido).ThenBy(b=>b.Nombre)
                 .Select(b=>new AlumnoFiscal(b.Id,b.Apellido+", "+b.Nombre,b.Estado==BebesNadadores.Domain.Enums.EstadoBebe.Activo)).ToListAsync();
         }
         if(responsable==null)return [];
-        return await db.Bebes.AsNoTracking().Where(b=>b.Responsables.Any(r=>r.ResponsableId==responsable && r.EsContactoPrincipal && r.AutorizaComunicaciones))
+        return await db.Bebes.AsNoTracking().Where(b=>b.Responsables.Any(r=>r.ResponsableId==responsable && r.EsContactoPrincipal && r.AutorizaComunicaciones && r.Responsable.Activo) && b.Responsables.Count(r=>r.EsContactoPrincipal)==1)
             .OrderBy(b=>b.Apellido).ThenBy(b=>b.Nombre).Select(b=>new AlumnoFiscal(b.Id,b.Apellido+", "+b.Nombre,b.Estado==BebesNadadores.Domain.Enums.EstadoBebe.Activo)).ToListAsync();
+    }
+    // Sólo para una agrupación explícita. No ampliar la búsqueda automática por
+    // apellido, coincidencia de correo ni pagos de alumnos ajenos.
+    private static async Task<HashSet<Guid>> AlumnosAutorizadosFamiliaAsync(AppDbContext db,
+        List<IdentidadBebeFiscal> matches, Guid identidad)
+    {
+        var titular=matches.SingleOrDefault(x=>x.Id==identidad);
+        if(titular==null || !DestinosCoincidentes(matches))return [];
+        var ids=matches.Select(x=>x.BebeId).ToHashSet();
+        var directos=ids.ToArray();
+        var principales=await db.BebesResponsables.AsNoTracking()
+            .Where(r=>directos.Contains(r.BebeId) && r.EsContactoPrincipal)
+            .Select(r=>new {r.BebeId,r.ResponsableId,r.AutorizaComunicaciones,r.Responsable.Activo,r.Responsable.Email}).ToListAsync();
+        var email=titular.Email.Trim();
+        var responsables=principales.GroupBy(r=>r.BebeId).Where(g=>g.Count()==1)
+            .Select(g=>g.Single()).Where(r=>r.Activo && r.AutorizaComunicaciones && CorreoValido(r.Email) &&
+                string.Equals(r.Email.Trim(),email,StringComparison.OrdinalIgnoreCase))
+            .Select(r=>r.ResponsableId).Distinct().ToArray();
+        if(responsables.Length==0)return ids;
+        var posibles=await db.BebesResponsables.AsNoTracking()
+            .Where(r=>r.EsContactoPrincipal && responsables.Contains(r.ResponsableId))
+            .Select(r=>r.BebeId).Distinct().ToArrayAsync();
+        var familiares=await db.BebesResponsables.AsNoTracking()
+            .Where(r=>posibles.Contains(r.BebeId) && r.EsContactoPrincipal)
+            .Select(r=>new {r.BebeId,r.ResponsableId,r.AutorizaComunicaciones,r.Responsable.Activo,r.Responsable.Email}).ToListAsync();
+        foreach(var grupo in familiares.GroupBy(r=>r.BebeId).Where(g=>g.Count()==1))
+        {
+            var r=grupo.Single();
+            if(responsables.Contains(r.ResponsableId) && r.Activo && r.AutorizaComunicaciones &&
+                CorreoValido(r.Email) && string.Equals(r.Email.Trim(),email,StringComparison.OrdinalIgnoreCase))
+                ids.Add(r.BebeId);
+        }
+        return ids;
     }
     public async Task<List<AlumnoFiscal>> CandidatosFacturaAsync(Guid id)
     {
         await using var db=await factory.CreateDbContextAsync();
         var f=await LeerFacturaAsync(db,id)??throw new InvalidOperationException("Factura no encontrada.");
-        return await CandidatosAsync(db,f.Receptor,f.IdentidadBebeId,f.ResponsableId);
+        return await CandidatosAsync(db,f.Receptor,f.IdentidadBebeId,f.ResponsableId, f.Estado=="Pendiente");
     }
     private static async Task ReemplazarAlumnosAsync(AppDbContext db,Guid factura,IEnumerable<Guid> alumnos)
     {
@@ -531,21 +571,34 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         await using var db=await factory.CreateDbContextAsync();
         await using var tx=await db.Database.BeginTransactionAsync();
         var f=await LeerFacturaAsync(db,factura,true)??throw new InvalidOperationException("Factura no encontrada.");
-        if(f.Estado is not ("Pendiente" or "Enviado" or "Error") || !f.Vinculada)
+        if(f.Estado != "Pendiente" || !f.Vinculada)
             throw new InvalidOperationException("La factura no tiene un destinatario identificado o está en proceso de envío.");
-        var opciones=await CandidatosAsync(db,f.Receptor,f.IdentidadBebeId,f.ResponsableId);
+        var opciones=await CandidatosAsync(db,f.Receptor,f.IdentidadBebeId,f.ResponsableId,true);
         if(ids.Any(id=>!opciones.Any(a=>a.Id==id)))throw new InvalidOperationException("Hay alumnos que no corresponden al titular fiscal de esta factura.");
-        if(!ids.ToHashSet().SetEquals(f.Alumnos.Select(a=>a.BebeId)))
+        var cambio=!ids.ToHashSet().SetEquals(f.Alumnos.Select(a=>a.BebeId));
+        f.Alumnos=opciones.Where(a=>ids.Contains(a.Id)).Select(a=>new FacturaAlumnoVinculo
+            {FacturaId=f.Id,BebeId=a.Id,Nombre=a.Nombre}).ToList();
+        if(!await ActualizarDestinoVigenteAsync(db,f))
+            throw new InvalidOperationException("El grupo debe incluir un alumno del titular fiscal y compartir un destinatario autorizado.");
+        if(cambio)
+        {
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM \"FacturasFiscalesPagos\" WHERE \"FacturaId\"={factura}");
+            await LimpiarDescuentoAsync(db,factura);
+        }
         await ReemplazarAlumnosAsync(db,factura,ids);
         await tx.CommitAsync();
     }
+    private static Task<int> LimpiarDescuentoAsync(AppDbContext db,Guid factura)
+        => db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "FacturasFiscales" SET "DescuentoConciliacion"=0,"DescuentoConciliacionSuma"=false,"MotivoDescuentoConciliacion"=NULL,
+                "DescuentoConciliacionUsuarioId"=NULL,"DescuentoConciliacionUtc"=NULL WHERE "Id"={factura}
+            """);
     // La conciliación manual sólo vincula pagos ya existentes, nunca crea cobros ni encola.
     private async Task ValidarFacturaConciliableAsync(AppDbContext db, FacturaFila f)
     {
         if (f.Estado != "Pendiente" || !f.Vinculada || f.Alumnos.Count == 0)
             throw new InvalidOperationException("La factura debe estar pendiente y tener destinatario y alumnos asociados.");
-        var candidatos = await CandidatosAsync(db, f.Receptor, f.IdentidadBebeId, f.ResponsableId);
+        var candidatos = await CandidatosAsync(db, f.Receptor, f.IdentidadBebeId, f.ResponsableId, true);
         if (f.Alumnos.Any(a => !candidatos.Any(c => c.Id == a.BebeId)))
             throw new InvalidOperationException("Revisá los alumnos: ya no corresponden al titular fiscal.");
         if (!await ActualizarDestinoVigenteAsync(db, f))
@@ -563,9 +616,9 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
     }
 
     private static async Task<List<PagoConciliacionFactura>> LeerPagosConciliacionAsync(
-        AppDbContext db, FacturaFila f, Guid[]? seleccion = null)
+        AppDbContext db, FacturaFila f, Guid[]? seleccion = null, List<FacturaAlumnoVinculo>? grupo = null)
     {
-        var alumnos = f.Alumnos.Select(a => a.BebeId).ToArray();
+        var alumnos = (grupo ?? f.Alumnos).Select(a => a.BebeId).ToArray();
         var consulta = db.Pagos.AsNoTracking().Where(p => alumnos.Contains(p.BebeId));
         if (seleccion != null) consulta = consulta.Where(p => seleccion.Contains(p.Id));
         var pagos = await consulta.OrderByDescending(p => p.FechaUtc).ThenBy(p => p.Id)
@@ -585,7 +638,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             .Where(i => ids.Contains(i.PagoId))
             .Select(i => new { i.PagoId, i.Cuota.Periodo }).Distinct().ToListAsync())
             .ToLookup(i => i.PagoId);
-        var nombres = f.Alumnos.ToDictionary(a => a.BebeId, a => a.Nombre);
+        var nombres = (grupo ?? f.Alumnos).ToDictionary(a => a.BebeId, a => a.Nombre);
         return pagos.Select(p =>
         {
             var otros = usos[p.Id].Where(u => u.FacturaId != f.Id)
@@ -606,13 +659,24 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
     {
         await using var db = await factory.CreateDbContextAsync();
         var f = await LeerFacturaAsync(db, factura) ?? throw new InvalidOperationException("Factura no encontrada.");
-        await ValidarFacturaConciliableAsync(db, f);
-        var pagos = await LeerPagosConciliacionAsync(db, f);
-        var sugerencia = ConciliacionManualFactura.Sugerir(pagos, f.Fecha, f.Importe, f.Alumnos.Select(a => a.BebeId));
-        return new VistaConciliacionFactura(pagos, sugerencia);
+        if(f.Estado!="Pendiente" || !f.Vinculada)
+            throw new InvalidOperationException("La factura debe estar pendiente y tener destinatario identificado.");
+        var opciones = await CandidatosAsync(db, f.Receptor, f.IdentidadBebeId, f.ResponsableId, true);
+        var grupo = opciones.Select(a=>new FacturaAlumnoVinculo {FacturaId=f.Id,BebeId=a.Id,Nombre=a.Nombre}).ToList();
+        var asociados = f.Alumnos.Select(a=>a.BebeId).Where(id=>opciones.Any(a=>a.Id==id)).ToList();
+        if(asociados.Count==0 && opciones.Count==1)asociados.Add(opciones[0].Id);
+        // Validar los candidatos antes de mostrar sus cobros, aunque todavía no exista un grupo guardado.
+        f.Alumnos=grupo;
+        if(grupo.Count==0 || !await ActualizarDestinoVigenteAsync(db,f))
+            throw new InvalidOperationException("No hay alumnos con un destinatario fiscal autorizado. Revisá Datos de facturación.");
+        var pagos = await LeerPagosConciliacionAsync(db, f, grupo:grupo);
+        var sugerencia = ConciliacionManualFactura.Sugerir(pagos, f.Fecha, f.Importe + (f.DescuentoConciliacionSuma ? -f.DescuentoConciliacion : f.DescuentoConciliacion), asociados);
+        return new VistaConciliacionFactura(pagos, sugerencia, opciones.Select(a=>new AlumnoConciliacionFactura(a.Id,a.Nombre,a.Activo)).ToList(),
+            asociados,f.DescuentoConciliacion,f.MotivoDescuentoConciliacion,f.DescuentoConciliacionSuma);
     }
 
-    public async Task GuardarConciliacionManualAsync(Guid factura, IEnumerable<Guid> pagosElegidos)
+    public async Task GuardarConciliacionManualAsync(Guid factura, IEnumerable<Guid> pagosElegidos,
+        IEnumerable<Guid> alumnosElegidos, decimal descuento, string? motivoDescuento, bool sumarDescuento, Guid usuario)
     {
         var ids = pagosElegidos.ToArray();
         if (ids.Length == 0 || ids.Distinct().Count() != ids.Length)
@@ -620,6 +684,16 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         await using var db = await factory.CreateDbContextAsync();
         await using var tx = await db.Database.BeginTransactionAsync();
         var f = await LeerFacturaAsync(db, factura, true) ?? throw new InvalidOperationException("Factura no encontrada.");
+        if(f.Estado!="Pendiente" || !f.Vinculada)
+            throw new InvalidOperationException("La factura debe estar pendiente y tener destinatario identificado.");
+        var alumnos=alumnosElegidos.Distinct().ToArray();
+        if(alumnos.Length==0)throw new InvalidOperationException("Seleccioná al menos un alumno.");
+        if(usuario==Guid.Empty)throw new InvalidOperationException("Usuario no identificado.");
+        var opciones=await CandidatosAsync(db,f.Receptor,f.IdentidadBebeId,f.ResponsableId,true);
+        if(alumnos.Any(id=>!opciones.Any(a=>a.Id==id)))
+            throw new InvalidOperationException("Hay alumnos que no comparten un destinatario fiscal autorizado.");
+        f.Alumnos=opciones.Where(a=>alumnos.Contains(a.Id)).Select(a=>new FacturaAlumnoVinculo
+            {FacturaId=f.Id,BebeId=a.Id,Nombre=a.Nombre}).ToList();
         await ValidarFacturaConciliableAsync(db, f);
         // Bloquear los pagos elegidos durante la operación; el índice único de PagoId
         // también protege contra una importación simultánea de otra factura.
@@ -631,8 +705,22 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         var pagos = await LeerPagosConciliacionAsync(db, f, ids);
         if (pagos.Count != ids.Length)
             throw new InvalidOperationException("Hay pagos que no pertenecen a los alumnos de esta factura.");
-        var motivo = ConciliacionManualFactura.Validar(pagos, f.Importe, f.Alumnos.Select(a => a.BebeId));
+        var motivo = ConciliacionManualFactura.Validar(pagos, f.Importe, f.Alumnos.Select(a => a.BebeId), descuento, motivoDescuento, sumarDescuento);
         if (motivo != null) throw new InvalidOperationException(motivo);
+        await ReemplazarAlumnosAsync(db,factura,alumnos);
+        f.DescuentoConciliacion=descuento;
+        f.DescuentoConciliacionSuma=descuento>0 && sumarDescuento;
+        f.MotivoDescuentoConciliacion=descuento>0?motivoDescuento!.Trim():null;
+        f.DescuentoConciliacionUsuarioId=descuento>0?usuario:null;
+        f.DescuentoConciliacionUtc=descuento>0?DateTimeOffset.UtcNow:null;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "FacturasFiscales" SET "DescuentoConciliacion"={f.DescuentoConciliacion},
+                "DescuentoConciliacionSuma"={f.DescuentoConciliacionSuma},
+                "MotivoDescuentoConciliacion"={f.MotivoDescuentoConciliacion},
+                "DescuentoConciliacionUsuarioId"={f.DescuentoConciliacionUsuarioId},
+                "DescuentoConciliacionUtc"={f.DescuentoConciliacionUtc}
+            WHERE "Id"={factura}
+            """);
         await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM \"FacturasFiscalesPagos\" WHERE \"FacturaId\"={factura}");
         foreach (var id in ids.OrderBy(x => x))
         {
@@ -652,7 +740,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
     private async Task<string?> MotivoBloqueoAsync(AppDbContext db,FacturaFila f)
     {
         if(f.Alumnos.Count==0)return "Falta asociar los alumnos incluidos en la factura.";
-        var candidatos=await CandidatosAsync(db,f.Receptor,f.IdentidadBebeId,f.ResponsableId);
+        var candidatos=await CandidatosAsync(db,f.Receptor,f.IdentidadBebeId,f.ResponsableId,true);
         if(f.Alumnos.Any(a=>!candidatos.Any(c=>c.Id==a.BebeId)))return "Uno o más alumnos ya no corresponden al titular fiscal.";
         var evidencia=await db.Database.SqlQuery<Guid>($"""
             SELECT "PagoId" AS "Value" FROM "FacturasFiscalesPagos" WHERE "FacturaId"={f.Id}
@@ -665,7 +753,12 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
             var pagos=await db.Pagos.AsNoTracking().Where(p=>evidencia.Contains(p.Id) && p.AnuladoUtc==null)
                 .Select(p=>new {p.BebeId,p.Importe}).ToListAsync();
             if(pagos.Count!=evidencia.Count)return "Uno o más pagos vinculados fueron anulados o ya no existen.";
-            if(pagos.Sum(p=>p.Importe)!=f.Importe)return "El total de los pagos vinculados no coincide con el importe de la factura.";
+            if(pagos.Any(p=>p.Importe<=0))return "Hay pagos vinculados con importe inválido.";
+            if(f.DescuentoConciliacion>0 && (f.DescuentoConciliacionUsuarioId is null || f.DescuentoConciliacionUsuarioId==Guid.Empty || f.DescuentoConciliacionUtc is null))
+                return "Falta verificar el descuento adicional registrado.";
+            var diferencia=ConciliacionManualFactura.ValidarImporte(pagos.Sum(p=>p.Importe),f.Importe,
+                f.DescuentoConciliacion,f.MotivoDescuentoConciliacion,f.DescuentoConciliacionSuma);
+            if(diferencia!=null)return diferencia;
             if(!pagos.Select(p=>p.BebeId).ToHashSet().SetEquals(f.Alumnos.Select(a=>a.BebeId)))
                 return "Los pagos vinculados no corresponden a todos los alumnos seleccionados.";
         }
@@ -681,7 +774,13 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         {
             var titular=matches.SingleOrDefault(x=>x.Id==f.IdentidadBebeId);
             if(titular==null||!DestinosCoincidentes(matches))return false;
-            if(f.Alumnos.Any(a=>!matches.Any(x=>x.BebeId==a.BebeId&&x.DestinoAutorizado)))return false;
+            if(f.Alumnos.Any(a=>!matches.Any(x=>x.BebeId==a.BebeId)))
+            {
+                var autorizados=await AlumnosAutorizadosFamiliaAsync(db,matches,titular.Id);
+                if(f.Alumnos.Any(a=>!autorizados.Contains(a.BebeId)))return false;
+            }
+            // La familia amplía los alumnos, no reemplaza la identidad fiscal que justifica el comprobante.
+            if(!f.Alumnos.Any(a=>matches.Any(x=>x.BebeId==a.BebeId)))return false;
             f.Destinatario=titular.Email.Trim(); f.ResponsableNombre=titular.Titular;
             return true;
         }
@@ -767,6 +866,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
                     """).ToListAsync();
                 if(f!=null && f.Estado=="Pendiente" && vinculados.Count==0 && f.Vinculada)
                 {
+                    await LimpiarDescuentoAsync(db,f.Id);
                     await AsociarAutomaticamenteAsync(db,f.Id,f.Receptor,f.IdentidadBebeId,
                         f.ResponsableId,f.Fecha,f.Importe,ajustes);
                     var actualizados=await db.Database.SqlQuery<Guid>($"""
@@ -799,7 +899,7 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         return "Comprobante ya existente con PDF diferente: revisar. No se reemplazó.";
     }
     private const string ColumnasFactura="""
-        SELECT "Id","Emisor","Tipo","Punto","Numero","Receptor","Fecha","Importe","Cae","Estado","ResponsableId","Destinatario","ResponsableNombre","EnviadoUtc","Contrastada","IdentidadBebeId","BebeId","MotivoEstado",
+        SELECT "Id","Emisor","Tipo","Punto","Numero","Receptor","Fecha","Importe","Cae","Estado","ResponsableId","Destinatario","ResponsableNombre","EnviadoUtc","Contrastada","IdentidadBebeId","BebeId","MotivoEstado","DescuentoConciliacion","DescuentoConciliacionSuma","MotivoDescuentoConciliacion","DescuentoConciliacionUsuarioId","DescuentoConciliacionUtc",
         EXISTS (SELECT 1 FROM "FacturasFiscalesPagos" fp WHERE fp."FacturaId"="FacturasFiscales"."Id") AS "TienePagosConciliados" FROM "FacturasFiscales"
         """;
     private static async Task CargarAlumnosAsync(AppDbContext db,List<FacturaFila> filas)
@@ -857,8 +957,8 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
         if(docs.Count!=1)throw new InvalidOperationException("La factura no está pendiente.");
         if((await CoincidenciasBebeAsync(db,docs[0])).Count>0)throw new InvalidOperationException("Este DNI/CUIL está registrado en Datos fiscales. Revisá los titulares y usá Buscar DNI/CUIL.");
         if(recordar)await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO \"IdentidadesFiscales\" (\"Documento\",\"ResponsableId\") VALUES ({docs[0]},{responsable}) ON CONFLICT DO NOTHING");
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"IdentidadBebeId\"=NULL,\"BebeId\"=NULL,\"ResponsableId\"={responsable},\"Destinatario\"={c.Email},\"ResponsableNombre\"={c.Nombre} WHERE \"Id\"={factura} AND \"Estado\"='Pendiente'");
         var f=await LeerFacturaAsync(db,factura);
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE \"FacturasFiscales\" SET \"IdentidadBebeId\"=NULL,\"BebeId\"=NULL,\"ResponsableId\"={responsable},\"Destinatario\"={c.Email},\"ResponsableNombre\"={c.Nombre} WHERE \"Id\"={factura} AND \"Estado\"='Pendiente'");
         if(f!=null)await RevalidarAlumnosAsync(db,f,null,responsable);
         await tx.CommitAsync();
     }
@@ -877,13 +977,14 @@ public sealed class FacturasService(IDbContextFactory<AppDbContext> factory,ICon
     }
     private async Task RevalidarAlumnosAsync(AppDbContext db,FacturaFila f,Guid? identidad,Guid? responsable)
     {
-        var candidatos=await CandidatosAsync(db,f.Receptor,identidad,responsable);
-        if(f.Alumnos.Count>0 && f.Alumnos.All(a=>candidatos.Any(c=>c.Id==a.BebeId)))
+        var candidatos=await CandidatosAsync(db,f.Receptor,identidad,responsable,true);
+        if(f.IdentidadBebeId==identidad && f.ResponsableId==responsable && f.Alumnos.Count>0 && f.Alumnos.All(a=>candidatos.Any(c=>c.Id==a.BebeId)))
         {
             await ReemplazarAlumnosAsync(db,f.Id,f.Alumnos.Select(a=>a.BebeId));
             return;
         }
         await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM \"FacturasFiscalesPagos\" WHERE \"FacturaId\"={f.Id}");
+        await LimpiarDescuentoAsync(db,f.Id);
         await ReemplazarAlumnosAsync(db,f.Id,Array.Empty<Guid>());
         await AsociarAutomaticamenteAsync(db,f.Id,f.Receptor,identidad,responsable,f.Fecha,f.Importe);
     }

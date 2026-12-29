@@ -41,3 +41,25 @@ Check("Ambos hermanos asociados", ConciliacionManualFactura.Validar(new[] { rese
 Check("No dejar alumno asociado sin pago", ConciliacionManualFactura.Validar(new[] { reserva }, 40000, new[] { alumno, hermano }) != null);
 Check("Centavos exactos", ConciliacionManualFactura.Validar(new[] { P(alumno, 30000.12m, fecha), P(alumno, 9999.88m, fecha) }, 40000, alumnos) is null);
 Check("Vacío", ConciliacionManualFactura.Validar(Array.Empty<PagoConciliacionFactura>(), 40000, alumnos) != null);
+
+// Factura compartida con descuento adicional real y documentado.
+var pagoA = P(alumno, 120000, fecha);
+var pagoB = P(hermano, 120000, fecha);
+var grupo = new[] { alumno, hermano };
+var ambos = new[] { pagoA, pagoB };
+Check("Descuento extra aplicado a dos hermanos", ConciliacionManualFactura.Validar(ambos, 220000, grupo, 20000, "Descuento especial autorizado") is null);
+Check("Sin descuento no se acepta diferencia", ConciliacionManualFactura.Validar(ambos, 220000, grupo) != null);
+Check("Descuento con motivo obligatorio", ConciliacionManualFactura.Validar(ambos, 220000, grupo, 20000, " ") != null);
+Check("Descuento negativo rechazado", ConciliacionManualFactura.Validar(ambos, 250000, grupo, -10000, "Motivo") != null);
+Check("Descuento mayor al total rechazado", ConciliacionManualFactura.Validar(ambos, 20000, grupo, 250000, "Motivo") != null);
+Check("Descuento no oculta pago insuficiente", ConciliacionManualFactura.Validar(ambos, 250000, grupo, 10000, "Motivo") != null);
+Check("Descuento con más de dos decimales rechazado", ConciliacionManualFactura.Validar(ambos, 220000, grupo, 20000.001m, "Motivo") != null);
+Check("Descuento no habilita alumnos ajenos", ConciliacionManualFactura.Validar(ambos, 220000, alumnos, 20000, "Motivo") != null);
+Check("Descuento no habilita pago de otro comprobante", ConciliacionManualFactura.Validar(new[] { pagoA, pagoB with { UsadoEn="Otra factura" } }, 220000, grupo, 20000, "Motivo") != null);
+Check("Sugerencia ignora candidatos no marcados", ConciliacionManualFactura.Sugerir(new[] { pagoA, pagoB }, fecha, 120000, alumnos).SequenceEqual(new[] { pagoA.Id }));
+Check("Ejemplo video: 280 mil menos 80 mil", ConciliacionManualFactura.Validar(new[] { pagoA, pagoB, P(hermano,40000,fecha,true) }, 200000, grupo, 80000, "Descuento verificado") is null);
+Check("Factura mayor a pagos: ajuste por descuento sumado", ConciliacionManualFactura.Validar(ambos, 260000, grupo, 20000, "Descuento documentado", true) is null);
+Check("Sumar no permite usar el sentido opuesto", ConciliacionManualFactura.Validar(ambos, 220000, grupo, 20000, "Motivo", true) != null);
+Check("Restar no permite usar el sentido opuesto", ConciliacionManualFactura.Validar(ambos, 260000, grupo, 20000, "Motivo", false) != null);
+Check("Sumar también exige motivo", ConciliacionManualFactura.Validar(ambos, 260000, grupo, 20000, null, true) != null);
+Check("Sumar nunca sustituye pagos", ConciliacionManualFactura.Validar(Array.Empty<PagoConciliacionFactura>(), 80000, grupo, 80000, "Motivo", true) != null);

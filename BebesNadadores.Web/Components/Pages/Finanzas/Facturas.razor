@@ -1,6 +1,8 @@
 @page "/facturas"
 @attribute [Authorize(Policy = PoliticasSistema.GestionCaja)]
 @using BebesNadadores.Web.Services.Facturas
+@using System.Security.Claims
+@inject AuthenticationStateProvider Auth
 @inject FacturasService Servicio
 @inject ILogger<Facturas> Logger
 <PageTitle>Facturas fiscales | Bebés Nadadores</PageTitle>
@@ -185,15 +187,19 @@
                                         }
                                     </div>
                                 }
-                                @if (f.Vinculada && (f.Estado is
-                                           "Pendiente" or "Enviado" or "Error"))
+                                @if (f.Vinculada && f.Estado == "Pendiente")
                                 {
                                     <button disabled="@ocupado"
-                                            @onclick="()=>AbrirAlumnos(f)">@(f.Alumnos.Count == 0 ? "Confirmar alumnos" : "Editar alumnos")</button>
+                                            @onclick="()=>AbrirAlumnos(f)">@(f.Alumnos.Count == 0 ? "Asociar alumnos" : "Agrupar / editar alumnos")</button>
                                 }
                             </td>
                             <td class="fiscal-state-cell">
                                 <span class="fiscal-status @(f.Estado == "Error" ? "fiscal-status--error" : "")">@f.Estado</span>
+                                @if (f.DescuentoConciliacion > 0)
+                                {
+                                    <small class="fiscal-match-ok">Ajuste por descuento: @(f.DescuentoConciliacionSuma ? "+" : "−") @Moneda(f.DescuentoConciliacion)</small>
+                                    <small class="fiscal-state-reason">@f.MotivoDescuentoConciliacion</small>
+                                }
                                 @if (f.Estado == "Error")
                                 {
                                     <button type="button" class="fiscal-error-link" @onclick="()=>facturaDetalle=f">Ver motivo</button>
@@ -211,9 +217,9 @@
                             <td><a href="@($"/facturas/archivo/{f.Id}")" target="_blank" rel="noopener">PDF</a>
                                 @if (f.Estado == "Pendiente")
                                 {
-                                    @if (Identificada(f))
+                                    @if (f.Vinculada)
                                     {
-                                        <button type="button" class="fiscal-conciliar-button" disabled="@ocupado" @onclick="()=>AbrirConciliacion(f)">@(f.TienePagosConciliados ? "Editar pagos" : "Conciliar pagos")</button>
+                                        <button type="button" class="fiscal-conciliar-button" disabled="@ocupado" @onclick="()=>AbrirConciliacion(f)">@(f.TienePagosConciliados ? "Editar conciliación" : "Conciliar pagos")</button>
                                     }
                                     <button disabled="@ocupado"
                                             @onclick="()=>AbrirVinculo(f)">Vincular</button> <button disabled="@ocupado"
@@ -235,21 +241,35 @@
                     <header class="fiscal-header">
                         <div><h2>Conciliar pagos</h2>
                             <p>@facturaConciliacion.Comprobante · @facturaConciliacion.Fecha.ToString("dd/MM/yyyy") · CUIT @facturaConciliacion.Emisor</p>
-                            <p>@string.Join(" · ", facturaConciliacion.Alumnos.Select(a=>a.Nombre))</p>
+                            <p>Destinatario: @facturaConciliacion.Destinatario</p>
                         </div>
                         <a href="@($"/facturas/archivo/{facturaConciliacion.Id}")" target="_blank" rel="noopener">Ver PDF original</a>
                     </header>
+                    <div class="fiscal-grupo-alumnos">
+                        <strong>1. Alumnos incluidos (@alumnosConciliacion.Count)</strong>
+                        <p>Marcá todos los alumnos incluidos en el PDF, por ejemplo hermanos. Se muestran los que corresponden al titular fiscal o comparten el mismo contacto principal autorizado.</p>
+                        <div class="fiscal-grupo-opciones">
+                            @foreach(var a in opcionesConciliacion)
+                            {
+                                <label @key="a.Id"><input type="checkbox" checked="@alumnosConciliacion.Contains(a.Id)" disabled="@ocupado"
+                                    @onchange="e=>MarcarAlumnoConciliacion(a.Id,e.Value is true)" /> @a.Nombre @(a.Activo ? "" : "(Baja)")</label>
+                            }
+                        </div>
+                        <small>Si falta un hermano, revisá el responsable principal y la autorización en los legajos o en Datos de facturación.</small>
+                    </div>
                     <div class="fiscal-conciliacion-totales">
                         <div><small>Importe factura</small><strong>@Moneda(facturaConciliacion.Importe)</strong></div>
                         <div><small>Pagos seleccionados (@pagosElegidos.Count)</small><strong>@Moneda(TotalPagosElegidos)</strong></div>
+                        <div><small>Total ajustado</small><strong>@Moneda(TotalAjustado)</strong></div>
                         <div class="@(DiferenciaPagos == 0 ? "fiscal-match-ok" : "fiscal-warn")">
                             <small>@(DiferenciaPagos < 0 ? "Excedente" : "Falta conciliar")</small><strong>@Moneda(Math.Abs(DiferenciaPagos))</strong>
                         </div>
                     </div>
-                    <p>Elegí los pagos reales incluidos en el comprobante. Se permiten pagos registrados después de la emisión, siempre que hayas verificado que corresponden. Para incluir a un hermano, primero editá los alumnos de la factura.</p>
+                    <strong>2. Pagos incluidos</strong>
+                    <p>Elegí los pagos reales de los alumnos marcados. Se permiten pagos registrados después de la emisión, si verificaste que corresponden a la factura.</p>
                     <div class="fiscal-toolbar fiscal-pagos-toolbar">
                         <label><input type="checkbox" @bind="historialCompletoPagos" disabled="@ocupado" /> Ver historial completo</label>
-                        <span class="fiscal-pagos-count">@PagosVisibles.Count() de @pagosConciliacion.Count pagos</span>
+                        <span class="fiscal-pagos-count">@PagosVisibles.Count() de @PagosDeAlumnos.Count() pagos</span>
                         <button type="button" disabled="@(ocupado || sugerenciaPagos.Count == 0)" @onclick="AplicarSugerenciaPagos">@(sugerenciaPagos.Count == 0 ? "Sin sugerencia única del mes" : $"Aplicar sugerencia del mes ({sugerenciaPagos.Count})")</button>
                         <button type="button" disabled="@(ocupado || pagosElegidos.Count == 0)" @onclick="LimpiarPagos">Desmarcar todos</button>
                     </div>
@@ -291,11 +311,33 @@
                     {
                         <small>Mostrando desde 90 días antes de emitir la factura y todos los pagos posteriores, además de los pagos ya vinculados o seleccionados.</small>
                     }
+                    <div class="fiscal-descuento">
+                        <div>
+                            <label for="descuentoFiscal"><strong>3. Descuento adicional ($)</strong></label>
+                            <input id="descuentoFiscal" type="number" min="0" step="0.01" @bind="descuentoConciliacion" @bind:event="oninput" @bind:after="CambiarDescuento" disabled="@ocupado" />
+                        </div>
+                        @if(descuentoConciliacion > 0)
+                        {
+                            <div>
+                                <label for="sentidoDescuentoFiscal">Cómo se aplica el descuento</label>
+                                <select id="sentidoDescuentoFiscal" @bind="sentidoDescuento" @bind:after="CambiarDescuento" disabled="@ocupado">
+                                    <option value="">Elegí cómo se aplica</option>
+                                    <option value="Restar">Restar · la factura es menor que los pagos</option>
+                                    <option value="Sumar">Sumar · la factura es mayor que los pagos</option>
+                                </select>
+                            </div>
+                            <div class="fiscal-descuento-motivo">
+                                <label for="motivoDescuentoFiscal">Motivo del descuento (obligatorio)</label>
+                                <input id="motivoDescuentoFiscal" type="text" maxlength="300" placeholder="Ej.: descuento especial autorizado" @bind="motivoDescuentoConciliacion" @bind:event="oninput" @bind:after="InvalidarConfirmacion" disabled="@ocupado" />
+                            </div>
+                        }
+                        <small>Pagos seleccionados @(SumarDescuento ? "+" : "−") descuento = importe de la factura. Usá solo descuentos reales y documentados. No cambia los pagos, cuotas, caja ni el PDF fiscal. Si un pago está mal registrado, corregilo en Pagos.</small>
+                    </div>
                     @if (ErrorSeleccionPagos is not null)
                     {
                         <small class="fiscal-warn">@ErrorSeleccionPagos</small>
                     }
-                    <label><input type="checkbox" @bind="verificadoPagos" disabled="@ocupado" /> Confirmo que estos pagos corresponden al PDF fiscal y a los alumnos seleccionados.</label>
+                    <label><input type="checkbox" @bind="verificadoPagos" disabled="@ocupado" /> Confirmo que los alumnos, los pagos y el descuento informado corresponden al PDF fiscal y fueron verificados.</label>
                     @if (errorConciliacion is not null)
                     {
                         <div class="fiscal-error-message" role="alert">@errorConciliacion</div>
@@ -356,7 +398,7 @@
                         @facturaAlumnos.Importe.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("es-AR"))</p>
                         <p>El sistema no pudo determinar una asociación inequívoca o estás corrigiendo el vínculo. Seleccioná
                             únicamente los alumnos cuya cuota o servicio está incluido en el PDF. Si son hermanos y el comprobante
-                            incluye ambos, marcá los dos. Se envía un solo correo y no se generan pagos.</p>
+                            incluye ambos, marcá los dos. También se ofrecen hermanos que comparten el contacto principal autorizado. Se envía un solo correo y no se generan pagos. Cambiar el grupo reinicia la conciliación previa.</p>
                             @foreach (var a in opcionesAlumnos)
                             {
                                 <label><input type="checkbox" checked="@alumnosElegidos.Contains(a.Id)"
@@ -430,18 +472,28 @@
     private FacturaFila? facturaConciliacion;
     private List<PagoConciliacionFactura> pagosConciliacion = [];
     private List<Guid> sugerenciaPagos = [];
+    private List<AlumnoConciliacionFactura> opcionesConciliacion = [];
+    private HashSet<Guid> alumnosConciliacion = [];
+    private decimal descuentoConciliacion;
+    private string sentidoDescuento = "";
+    private bool SumarDescuento => sentidoDescuento == "Sumar";
+    private string? motivoDescuentoConciliacion;
     private HashSet<Guid> pagosElegidos = [];
     private bool historialCompletoPagos, verificadoPagos;
     private string? errorConciliacion;
     private static string Moneda(decimal importe) => importe.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("es-AR"));
-    private IEnumerable<PagoConciliacionFactura> PagosVisibles => pagosConciliacion.Where(p =>
+    private IEnumerable<PagoConciliacionFactura> PagosDeAlumnos => pagosConciliacion.Where(p=>alumnosConciliacion.Contains(p.BebeId));
+    private IEnumerable<PagoConciliacionFactura> PagosVisibles => PagosDeAlumnos.Where(p =>
         historialCompletoPagos || facturaConciliacion == null ||
         p.Fecha >= facturaConciliacion.Fecha.AddDays(-90) || p.Vinculado || pagosElegidos.Contains(p.Id));
     private decimal TotalPagosElegidos => pagosConciliacion.Where(p => pagosElegidos.Contains(p.Id)).Sum(p => p.Importe);
-    private decimal DiferenciaPagos => (facturaConciliacion?.Importe ?? 0) - TotalPagosElegidos;
+    private decimal DescuentoAcotado => Math.Clamp(descuentoConciliacion, -9999999999999999.99m, 9999999999999999.99m);
+    private decimal TotalAjustado => TotalPagosElegidos + (SumarDescuento ? DescuentoAcotado : -DescuentoAcotado);
+    private decimal DiferenciaPagos => (facturaConciliacion?.Importe ?? 0) - TotalAjustado;
     private string? ErrorSeleccionPagos => facturaConciliacion == null ? "No hay factura."
+        : descuentoConciliacion > 0 && sentidoDescuento == "" ? "Elegí cómo se aplica el descuento."
         : ConciliacionManualFactura.Validar(pagosConciliacion.Where(p=>pagosElegidos.Contains(p.Id)).ToList(),
-            facturaConciliacion.Importe, facturaConciliacion.Alumnos.Select(a => a.BebeId));
+            facturaConciliacion.Importe, alumnosConciliacion, descuentoConciliacion, motivoDescuentoConciliacion, SumarDescuento);
     private async Task AbrirConciliacion(FacturaFila f)
     {
         if (ocupado) return;
@@ -450,17 +502,43 @@
         {
             var vista = await Servicio.PagosParaConciliarAsync(f.Id);
             pagosConciliacion = vista.Pagos; sugerenciaPagos = vista.Sugerencia;
-            pagosElegidos = pagosConciliacion.Where(p=>p.Vinculado && p.Disponible).Select(p=>p.Id).ToHashSet();
+            opcionesConciliacion = vista.Alumnos; alumnosConciliacion = vista.Asociados.ToHashSet();
+            descuentoConciliacion = vista.Descuento; motivoDescuentoConciliacion = vista.MotivoDescuento;
+            sentidoDescuento = vista.Descuento == 0 ? "" : vista.SumarDescuento ? "Sumar" : "Restar";
+            pagosElegidos = PagosDeAlumnos.Where(p=>p.Vinculado && p.Disponible).Select(p=>p.Id).ToHashSet();
             facturaConciliacion = f;
         }
         catch (InvalidOperationException ex) { mensaje = ex.Message; }
         catch (Exception ex) { Logger.LogError(ex, "No se pudieron cargar los pagos de la factura {FacturaId}", f.Id); mensaje = "No se pudieron cargar los pagos. Actualizá e intentá nuevamente."; }
         finally { ocupado = false; }
     }
+    private void InvalidarConfirmacion()
+    {
+        verificadoPagos = false; errorConciliacion = null;
+    }
+    private void ActualizarSugerencia()
+    {
+        sugerenciaPagos = facturaConciliacion == null || descuentoConciliacion < 0 || descuentoConciliacion > 9999999999999999.99m || (descuentoConciliacion > 0 && sentidoDescuento == "")
+            ? [] : ConciliacionManualFactura.Sugerir(PagosDeAlumnos.ToList(), facturaConciliacion.Fecha,
+                facturaConciliacion.Importe + (SumarDescuento ? -descuentoConciliacion : descuentoConciliacion), alumnosConciliacion);
+    }
+    private void CambiarDescuento()
+    {
+        if(descuentoConciliacion==0){sentidoDescuento="";motivoDescuentoConciliacion=null;}
+        InvalidarConfirmacion(); ActualizarSugerencia();
+    }
+    private void MarcarAlumnoConciliacion(Guid id,bool valor)
+    {
+        if(ocupado)return;
+        if(valor && opcionesConciliacion.Any(a=>a.Id==id))alumnosConciliacion.Add(id);
+        else alumnosConciliacion.Remove(id);
+        pagosElegidos.RemoveWhere(pid=>!PagosDeAlumnos.Any(p=>p.Id==pid));
+        InvalidarConfirmacion(); ActualizarSugerencia();
+    }
     private void MarcarPago(Guid id, bool valor)
     {
         if (ocupado) return;
-        if (valor && pagosConciliacion.Any(p => p.Id == id && p.Disponible)) pagosElegidos.Add(id);
+        if (valor && PagosDeAlumnos.Any(p => p.Id == id && p.Disponible)) pagosElegidos.Add(id);
         else pagosElegidos.Remove(id);
         verificadoPagos = false; errorConciliacion = null;
     }
@@ -479,7 +557,11 @@
         ocupado = true; errorConciliacion = null;
         try
         {
-            await Servicio.GuardarConciliacionManualAsync(facturaConciliacion.Id, pagosElegidos);
+            var auth=await Auth.GetAuthenticationStateAsync();
+            if(!Guid.TryParse(auth.User.FindFirstValue(ClaimTypes.NameIdentifier),out var usuario))
+                throw new InvalidOperationException("Usuario no identificado.");
+            await Servicio.GuardarConciliacionManualAsync(facturaConciliacion.Id, pagosElegidos, alumnosConciliacion,
+                descuentoConciliacion, motivoDescuentoConciliacion, SumarDescuento, usuario);
             seleccion.Remove(facturaConciliacion.Id);
             facturaConciliacion = null;
             mensaje = "Pagos conciliados correctamente. Ya podés seleccionar la factura y preparar el envío.";
