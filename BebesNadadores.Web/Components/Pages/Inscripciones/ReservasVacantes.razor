@@ -59,78 +59,26 @@
                     <small>Guardado el @reserva.FechaReservaUtc.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy")</small>
                     <span class="rv-state unpaid">Falta cobrar @reserva.Importe.ToString("C", System.Globalization.CultureInfo.GetCultureInfo("es-AR"))</span>
                 </div>
-                @if (_cobrandoReservaId != reserva.Id && _cancelandoReservaId != reserva.Id)
-                {
-                    <div class="rv-pending-actions">
+                <div class="rv-pending-actions">
+                    @if (reserva.PuedeCobrar)
+                    {
                         <button type="button" class="rv-btn primary" disabled="@_guardando"
                             @onclick="() => AbrirCobro(reserva.Id)">Registrar pago</button>
-                        @if (!reserva.InscripcionId.HasValue)
-                        {
-                            <button type="button" class="rv-btn ghost" disabled="@_guardando"
-                                @onclick="() => AbrirCancelacion(reserva.Id)">Liberar lugar</button>
-                        }
-                    </div>
-                }
-                @if (_cobrandoReservaId == reserva.Id)
-                {
-                    <div class="rv-pending-editor">
-                        <label>Medio de pago
-                            <select @bind="_medioPagoCobro">
-                                @foreach (var medio in Enum.GetValues<MedioPago>())
-                                {
-                                    <option value="@medio">@medio</option>
-                                }
-                            </select>
-                        </label>
-                        @if (_medioPagoCobro.RequiereCuentaBancaria())
-                        {
-                            <label>Cuenta bancaria receptora
-                                <select @bind="_cuentaCobroId">
-                                    <option value="">Seleccioná cuenta</option>
-                                    @foreach (var cuenta in _cuentas)
-                                    {
-                                        <option value="@cuenta.Id">@cuenta.Nombre</option>
-                                    }
-                                </select>
-                            </label>
-                        }
-                            <label for="rv-cobro-tipo">Qué va a pagar</label>
-                            <select id="rv-cobro-tipo" @bind="_tipoCobroPendiente" disabled="@_guardando">
-                                <option value="completa">Importe acordado al reservar · @MonedaReserva(reserva.Importe)</option>
-                                <option value="otro">Otro importe</option>
-                            </select>
-                            @if (_tipoCobroPendiente == "otro")
-                            {
-                                <label for="rv-cobro-importe">Importe a cobrar ($)</label>
-                                <input id="rv-cobro-importe" type="number" min="0.01" step="0.01" @bind="_importeCobroNuevo" disabled="@_guardando" />
-                            }
-                            <div class="rv-total">Total a cobrar <strong>@MonedaReserva(ImporteCobroPendienteActual)</strong></div>
-                            <p class="rv-note">Importe previsto al reservar: @MonedaReserva(reserva.Importe). El cobro se aplicará a la primera cuota del ciclo.</p>
-                            @if (reserva.TipoDescuento.HasValue)
-                            {
-                                <p class="rv-note">Descuento por hermano guardado: @TextoDescuento(reserva.TipoDescuento, reserva.ValorDescuento). Se mantiene en la inscripción; cambiar el cobro no modifica el descuento mensual.</p>
-                            }
-                        <div class="rv-inline-actions">
-                            <button type="button" class="rv-btn primary" disabled="@_guardando"
-                                @onclick="() => CobrarPendienteAsync(reserva.Id)">Confirmar cobro</button>
-                            <button type="button" class="rv-btn ghost" disabled="@_guardando"
-                                @onclick="CerrarAcciones">Volver</button>
-                        </div>
-                    </div>
-                }
-                @if (_cancelandoReservaId == reserva.Id)
-                {
-                    <div class="rv-pending-editor">
-                        <strong>¿Liberar el cupo de @reserva.Bebe?</strong>
-                        <p class="rv-note">La reserva impaga se cancelará y el lugar quedará disponible para otro alumno.</p>
-                        <div class="rv-inline-actions">
-                            <button type="button" class="rv-btn primary" disabled="@_guardando"
-                                @onclick="() => CancelarPendienteAsync(reserva.Id)">Sí, liberar lugar</button>
-                            <button type="button" class="rv-btn ghost" disabled="@_guardando"
-                                @onclick="CerrarAcciones">No, volver</button>
-                        </div>
-                    </div>
-                }
+                    }
+                    else if (reserva.MotivoNoCobrar is not null)
+                    {
+                        <small>@reserva.MotivoNoCobrar</small>
+                    }
+                    @if (reserva.PuedeLiberar)
+                    {
+                        <button type="button" class="rv-btn danger" disabled="@_guardando"
+                            @onclick="() => AbrirCancelacion(reserva.Id)">Dar de baja reserva</button>
+                    }
+                    else if (!reserva.InscripcionId.HasValue && reserva.MotivoNoLiberar is not null && reserva.PuedeCobrar)
+                    {
+                        <small>@reserva.MotivoNoLiberar</small>
+                    }
+                </div>
             </article>
         }
         </div>
@@ -148,7 +96,7 @@
         </div>
         <div class="rv-reserva-grid">
         @foreach(var reserva in ReservasFiltradas.Skip(PaginaActual * 20).Take(20)){
-            <article class="rv-row"><div class="rv-card-main"><div class="rv-card-header"><strong>@reserva.Bebe</strong>
+            <article class="rv-row" @key="reserva.Id"><div class="rv-card-main"><div class="rv-card-header"><strong>@reserva.Bebe</strong>
                 @if (reserva.Estado == EstadoReservaVacanteCiclo.Cancelada)
                 {
                     <span class="rv-state cancelled">Cancelada</span>
@@ -184,8 +132,11 @@
                         <MudIcon Icon="@Icons.Material.Filled.PictureAsPdf" Size="Size.Small" />
                     </a>
                     <button type="button" class="rv-icon-btn" disabled="@_guardando" title="Compartir recibo por WhatsApp" aria-label="Compartir recibo por WhatsApp" @onclick="() => PrepararComprobanteReservaAsync(reserva.Id)"><MudIcon Icon="@Icons.Material.Filled.Send" Size="Size.Small" /></button>
-                    <button type="button" class="rv-icon-btn" disabled="@_guardando" title="Anular sólo el pago" aria-label="Anular sólo el pago"
-                        @onclick="() => _reservaAnularPago = reserva"><MudIcon Icon="@Icons.Material.Filled.Cancel" Size="Size.Small" /></button>
+                    @if (reserva.InscripcionId.HasValue || reserva.Estado == EstadoReservaVacanteCiclo.Cancelada)
+                    {
+                        <button type="button" class="rv-icon-btn" disabled="@_guardando" title="Anular sólo el pago" aria-label="Anular sólo el pago"
+                            @onclick="() => _reservaAnularPago = reserva"><MudIcon Icon="@Icons.Material.Filled.Cancel" Size="Size.Small" /></button>
+                    }
                     <a class="rv-icon-btn" href="@($"/pagos?bebeId={reserva.BebeId}")" title="Ver pagos" aria-label="Ver pagos">
                         <MudIcon Icon="@Icons.Material.Filled.Payments" Size="Size.Small" />
                     </a>
@@ -197,6 +148,37 @@
                 }
                 </div>
             </div>
+            @if (reserva.Estado != EstadoReservaVacanteCiclo.Cancelada && !reserva.PagoId.HasValue)
+            {
+                <div class="rv-registered-payment-actions">
+                    @if (reserva.PuedeCobrar)
+                    {
+                        <button type="button" class="rv-btn primary" disabled="@_guardando"
+                            @onclick="() => AbrirCobro(reserva.Id)">Registrar pago</button>
+                    }
+                    else if (reserva.MotivoNoCobrar is not null)
+                    {
+                        <small>@reserva.MotivoNoCobrar</small>
+                    }
+                    @if (reserva.PuedeLiberar)
+                    {
+                        <button type="button" class="rv-btn danger" disabled="@_guardando"
+                            @onclick="() => AbrirCancelacion(reserva.Id)">Dar de baja reserva</button>
+                    }
+                    else if (!reserva.InscripcionId.HasValue && reserva.MotivoNoLiberar is not null && reserva.PuedeCobrar)
+                    {
+                        <small>@reserva.MotivoNoLiberar</small>
+                    }
+                </div>
+            }
+            else if (reserva.Estado != EstadoReservaVacanteCiclo.Cancelada && reserva.PagoId.HasValue && !reserva.InscripcionId.HasValue)
+            {
+                <div class="rv-registered-payment-actions">
+                    <button type="button" class="rv-btn ghost" disabled="@_guardando"
+                        @onclick="() => _reservaAnularPago = reserva">Anular pago</button>
+                    <small>Para liberar el lugar, primero anulá el pago si corresponde.</small>
+                </div>
+            }
             @if(_cambiandoReservaId == reserva.Id){
                 <div class="rv-change">
                     <label>Nuevo turno disponible del mismo ciclo</label>
@@ -610,7 +592,7 @@
             <div class="rv-pending-note">
                 <strong>Lugar apartado · Pago pendiente</strong>
                 <p>El alumno ocupa una vacante, pero todavía no se registra ningún dinero
-                ni se emite comprobante. Podrás cobrar desde el listado de pendientes.</p>
+                ni se emite comprobante. Podrás cobrar desde cualquiera de los dos listados de reservas.</p>
             </div>
         }
         </div>
@@ -626,6 +608,104 @@
         </div>
         </div>
     }
+                </div>
+            </MudFocusTrap>
+        </section>
+    </div>
+}
+@if (ReservaParaCobro is { } reservaCobro)
+{
+    <div class="rv-modal-overlay">
+        <section class="rv-card rv-modal rv-modal-cobro" role="dialog" aria-modal="true" aria-label="Registrar pago de reserva">
+            <MudFocusTrap>
+                <header class="rv-modal-header">
+                    <div><span class="rv-kicker">RESERVA · PAGO PENDIENTE</span><h2>Registrar pago</h2><p>@reservaCobro.Bebe · Ciclo @reservaCobro.Anio</p></div>
+                    <button type="button" class="rv-icon-btn" disabled="@_guardando" aria-label="Cerrar" @onclick="CerrarAcciones"><MudIcon Icon="@Icons.Material.Filled.Close" /></button>
+                </header>
+                <div class="rv-modal-body">
+                    <p class="rv-selected">@reservaCobro.Turno · @(reservaCobro.EsIngresoNuevo ? "Ingreso nuevo" : "Renovación")</p>
+                    <div class="rv-ingreso-cobro">
+                        <p class="rv-note">Importe acordado anteriormente: <strong>@MonedaReserva(reservaCobro.Importe)</strong></p>
+                        <div class="rv-modal-field">
+                            <label for="rv-cobro-importe">Importe real a cobrar ($)</label>
+                            <input id="rv-cobro-importe" type="number" min="0.01" step="0.01"
+                                @bind="_importeCobroNuevo" @bind:event="oninput" disabled="@_guardando" />
+                        </div>
+                        <p class="rv-note">Podés corregir el importe directamente. Se actualizará el importe de esta reserva al confirmar el pago, sin generar una reserva nueva.</p>
+                        @if (!ImporteCobroValido)
+                        {
+                            <p class="rv-error" role="alert">Ingresá un importe positivo válido, con hasta dos decimales.</p>
+                        }
+                        @if (_importeCobroNuevo.HasValue && _importeCobroNuevo.Value != reservaCobro.Importe)
+                        {
+                            <p class="rv-cobro-aviso">Se registrará @MonedaReserva(ImporteCobroPendienteActual) en lugar de @MonedaReserva(reservaCobro.Importe). No quedará una diferencia pendiente de cobro en esta reserva.</p>
+                        }
+                        @if (reservaCobro.TipoDescuento.HasValue)
+                        {
+                            <p class="rv-note">El descuento mensual por hermano guardado (@TextoDescuento(reservaCobro.TipoDescuento, reservaCobro.ValorDescuento)) no se modifica.</p>
+                        }
+                    </div>
+                    <div class="rv-form-grid">
+                        <div class="rv-modal-field">
+                            <label for="rv-cobro-medio">Medio de pago</label>
+                            <select id="rv-cobro-medio" @bind="_medioPagoCobro" disabled="@_guardando">
+                                @foreach (var medio in Enum.GetValues<MedioPago>())
+                                {
+                                    <option value="@medio">@medio</option>
+                                }
+                            </select>
+                        </div>
+                        @if (_medioPagoCobro.RequiereCuentaBancaria())
+                        {
+                            <div class="rv-modal-field">
+                                <label for="rv-cobro-cuenta">Cuenta bancaria receptora</label>
+                                <select id="rv-cobro-cuenta" @bind="_cuentaCobroId" disabled="@_guardando">
+                                    <option value="">Seleccioná cuenta</option>
+                                    @foreach (var cuenta in _cuentas)
+                                    {
+                                        <option value="@cuenta.Id">@cuenta.Nombre</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                    </div>
+                    <div class="rv-total">Total a cobrar <strong>@MonedaReserva(ImporteCobroPendienteActual)</strong></div>
+                    @if (_errorAccionReserva is not null)
+                    {
+                        <p class="rv-error" role="alert">@_errorAccionReserva</p>
+                    }
+                    <div class="rv-modal-actions">
+                        <button type="button" class="rv-btn ghost" disabled="@_guardando" @onclick="CerrarAcciones">Cancelar</button>
+                        <button type="button" class="rv-btn primary"
+                            disabled="@(_guardando || !ImporteCobroValido || (_medioPagoCobro.RequiereCuentaBancaria() && !Guid.TryParse(_cuentaCobroId, out _)))"
+                            @onclick="() => CobrarPendienteAsync(reservaCobro.Id)">Confirmar cobro</button>
+                    </div>
+                </div>
+            </MudFocusTrap>
+        </section>
+    </div>
+}
+@if (ReservaParaBaja is { } reservaBaja)
+{
+    <div class="rv-modal-overlay">
+        <section class="rv-card rv-modal rv-modal-cobro" role="dialog" aria-modal="true" aria-label="Dar de baja reserva">
+            <MudFocusTrap>
+                <header class="rv-modal-header">
+                    <div><span class="rv-kicker">RESERVA · LIBERAR CUPO</span><h2>Dar de baja reserva</h2></div>
+                    <button type="button" class="rv-icon-btn" disabled="@_guardando" aria-label="Cerrar" @onclick="CerrarAcciones"><MudIcon Icon="@Icons.Material.Filled.Close" /></button>
+                </header>
+                <div class="rv-modal-body">
+                    <p class="rv-selected"><strong>@reservaBaja.Bebe</strong> · Ciclo @reservaBaja.Anio · @reservaBaja.Turno</p>
+                    <p>La reserva está impaga y no tiene inscripción asociada. Al confirmarla se cancelará la reserva y se quitará su ocupación del turno.</p>
+                    <p class="rv-note">No se dará de baja al alumno ni se modificarán pagos o inscripciones de otros ciclos.</p>
+                    @if (_errorAccionReserva is not null)
+                    {
+                        <p class="rv-error" role="alert">@_errorAccionReserva</p>
+                    }
+                    <div class="rv-modal-actions">
+                        <button type="button" class="rv-btn ghost" disabled="@_guardando" @onclick="CerrarAcciones">Volver</button>
+                        <button type="button" class="rv-btn danger" disabled="@_guardando" @onclick="() => CancelarPendienteAsync(reservaBaja.Id)">Confirmar baja y liberar lugar</button>
+                    </div>
                 </div>
             </MudFocusTrap>
         </section>
@@ -941,6 +1021,15 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
  .rv-page .rv-modal-header, .rv-page .rv-modal-body { padding-left:16px; padding-right:16px; }
  .rv-page .rv-form-grid { grid-template-columns:1fr; }
 }
+/* Acciones de cobro/baja disponibles también desde la búsqueda de reservas. */
+.rv-page .rv-registered-payment-actions { flex:1 0 100%; display:flex; flex-wrap:wrap; gap:8px; align-items:center; border-top:1px solid var(--rv-border); padding-top:10px; }
+.rv-page .rv-registered-payment-actions small { flex:1 1 100%; }
+.rv-page .rv-btn.danger { color:var(--mud-palette-error, #d13d48); border-color:rgba(213,70,84,.45); background:rgba(213,70,84,.075); }
+.rv-page .rv-btn.danger:hover:not(:disabled) { background:rgba(213,70,84,.15); border-color:var(--mud-palette-error, #d13d48); }
+.rv-page .rv-modal-cobro { width:min(100%,600px); }
+.rv-page .rv-cobro-aviso { color:var(--rv-text); font-size:.85rem; border-radius:8px; margin:10px 0 0; padding:9px 11px; background:rgba(245,185,57,.15); }
+.rv-page .rv-modal-cobro .rv-selected { margin-top:12px; }
+.rv-page .rv-modal-cobro .rv-error { margin:10px 0 0; }
  .rv-page .rv-alta-basica { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--rv-border); border-radius: 14px; padding: 16px; background: var(--rv-tint); }
  .rv-page .rv-alta-basica h3 { margin: 12px 0; }
  .rv-page .rv-alta-basica h3:first-child { margin-top: 0; }
@@ -1060,13 +1149,12 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     private bool _confirmarFormalizacion, _confirmarPublicacion;
     private string _tipoAlumno = "existente";
     private bool _nuevoBebe => _tipoAlumno == "nuevo";
-    private string _tipoCobroNuevo = "completa", _tipoCobroPendiente = "completa";
+    private string _tipoCobroNuevo = "completa";
     private decimal? _tarifaIngreso;
     private bool _descuentoHermano, _aceptaSobrecupo;
     private TipoDescuento _tipoDescuento = TipoDescuento.MontoFijo;
     private decimal? _valorDescuento;
     private decimal? _importeNuevo, _importeCobroNuevo;
-    private decimal _importePactado;
     private DisponibilidadTurnoCicloDto? TurnoSeleccionado =>
         _disponibilidad.FirstOrDefault(x => x.TurnoId.ToString() == _turnoId);
     private void RestablecerSobrecupo() => _aceptaSobrecupo = false;
@@ -1087,8 +1175,15 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         _tipoCobroNuevo = "completa";
         _importeNuevo = null;
     }
-    private decimal ImporteCobroPendienteActual => _tipoCobroPendiente == "completa"
-        ? _importePactado : (_importeCobroNuevo ?? 0m);
+    private decimal ImporteCobroPendienteActual => _importeCobroNuevo ?? 0m;
+    private bool ImporteCobroValido
+    {
+        get
+        {
+            try { ImportesReservaVacante.Validar(ImporteCobroPendienteActual); return true; }
+            catch (InvalidOperationException) { return false; }
+        }
+    }
     private static string TextoDescuento(TipoDescuento? tipo, decimal? valor) =>
         tipo == TipoDescuento.Porcentaje ? $"{valor:0.##}%" : MonedaReserva(valor ?? 0m);
     private static string MonedaReserva(decimal importe) => importe.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("es-AR"));
@@ -1128,6 +1223,9 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
     private string _nivelReservaId = "";
     private string _modoReserva = "pagar"; // Mismo comportamiento previo por defecto.
     private Guid? _cobrandoReservaId, _cancelandoReservaId;
+    private ReservaVacanteItemDto? ReservaParaCobro => _reservas.FirstOrDefault(x => x.Id == _cobrandoReservaId);
+    private ReservaVacanteItemDto? ReservaParaBaja => _reservas.FirstOrDefault(x => x.Id == _cancelandoReservaId);
+    private string? _errorAccionReserva;
     private ReservaVacanteItemDto? _reservaAnularPago;
     private async Task AnularPagoReservaAsync(string motivo)
     {
@@ -1135,7 +1233,8 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
         await AnulacionService.AnularPagoAsync(pagoId, motivo, await ObtenerUsuarioAsync());
         _reservaAnularPago = null;
         await CargarAsync();
-        _mensaje = "Pago anulado. La reserva conserva el cupo y está pendiente de cobro.";
+        _vistaPrevia = null; _confirmarFormalizacion = false;
+        _mensaje = "Pago anulado. La reserva conserva su cupo. Usá Registrar pago en la tarjeta del alumno para ingresar el importe correcto.";
     }
     private MedioPago _medioPagoCobro = MedioPago.Transferencia;
     private string _cuentaCobroId = "";
@@ -1373,41 +1472,57 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
 
     private void AbrirCobro(Guid reservaId)
     {
+        if (_guardando || _cargando) return;
+        var reserva = _reservas.FirstOrDefault(x => x.Id == reservaId);
+        if (reserva is null || !reserva.PuedeCobrar)
+        {
+            _error = reserva?.MotivoNoCobrar ?? "La reserva ya no admite cobros. Actualizá el listado.";
+            return;
+        }
         _cobrandoReservaId = reservaId;
         _cancelandoReservaId = null;
+        _cambiandoReservaId = null;
         _medioPagoCobro = MedioPago.Transferencia;
         _cuentaCobroId = "";
-        _importePactado = _reservas.FirstOrDefault(x => x.Id == reservaId)?.Importe ?? 0m;
-        _importeCobroNuevo = _importePactado;
-        _tipoCobroPendiente = "completa";
-        _error = null;
+        _importeCobroNuevo = reserva.Importe;
+        _errorAccionReserva = _error = null;
     }
 
     private void AbrirCancelacion(Guid reservaId)
     {
+        if (_guardando || _cargando) return;
+        var reserva = _reservas.FirstOrDefault(x => x.Id == reservaId);
+        if (reserva is null || !reserva.PuedeLiberar)
+        {
+            _error = reserva?.MotivoNoLiberar ?? "La reserva ya no admite la baja. Actualizá el listado.";
+            return;
+        }
         _cancelandoReservaId = reservaId;
         _cobrandoReservaId = null;
-        _error = null;
+        _cambiandoReservaId = null;
+        _errorAccionReserva = _error = null;
     }
 
     private void CerrarAcciones()
     {
         _cobrandoReservaId = null;
         _cancelandoReservaId = null;
+        _errorAccionReserva = null;
+        _importeCobroNuevo = null;
     }
 
     private async Task CobrarPendienteAsync(Guid reservaId)
     {
-        if (_guardando) return;
+        if (_guardando || _cobrandoReservaId != reservaId) return;
         _guardando = true;
-        _mensaje = _error = null;
+        _mensaje = _error = _errorAccionReserva = null;
         try
         {
             var usuarioId = await ObtenerUsuarioAsync();
             Guid? cuentaId = Guid.TryParse(_cuentaCobroId, out var cuenta) ? cuenta : null;
-            var reserva = _reservas.FirstOrDefault(x => x.Id == reservaId)
-                ?? throw new InvalidOperationException("No se encontró la reserva.");
-            decimal? importeNuevo = _tipoCobroPendiente == "otro" ? ImportesReservaVacante.Validar(ImporteCobroPendienteActual) : null;
+            if (_medioPagoCobro.RequiereCuentaBancaria() && !cuentaId.HasValue)
+                throw new InvalidOperationException("Seleccioná la cuenta bancaria receptora.");
+            var importeNuevo = ImportesReservaVacante.Validar(ImporteCobroPendienteActual);
             if (_medioPagoCobro == MedioPago.Efectivo)
             {
                 if (ControlCaja is null) throw new InvalidOperationException("No se pudo iniciar el control de caja.");
@@ -1415,27 +1530,30 @@ body:has(.rv-modal-overlay) { overflow:hidden; }
             }
             await ReservaService.CobrarPendienteAsync(reservaId, _medioPagoCobro, cuentaId, usuarioId, importeNuevoIngreso: importeNuevo);
             CerrarAcciones();
+            _vistaPrevia = null; _confirmarFormalizacion = false;
             await CargarAsync();
             _mensaje = "Anticipo cobrado correctamente. El alumno conserva su lugar y ya tiene comprobante.";
             await PrepararComprobanteReservaAsync(reservaId);
         }
-        catch (Exception ex) { _error = ex.Message; }
+        catch (Exception ex) { _errorAccionReserva = ex.Message; if (_cobrandoReservaId is null) _error = ex.Message; }
         finally { _guardando = false; }
     }
 
     private async Task CancelarPendienteAsync(Guid reservaId)
     {
+        if (_guardando || _cancelandoReservaId != reservaId) return;
         _guardando = true;
-        _mensaje = _error = null;
+        _mensaje = _error = _errorAccionReserva = null;
         try
         {
             var usuarioId = await ObtenerUsuarioAsync();
             await ReservaService.CancelarPendienteAsync(reservaId, usuarioId);
             CerrarAcciones();
+            _vistaPrevia = null; _confirmarFormalizacion = false;
             await CargarAsync();
-            _mensaje = "Reserva impaga cancelada. El cupo volvió a estar disponible.";
+            _mensaje = "Reserva impaga cancelada. Se liberó su ocupación del turno.";
         }
-        catch (Exception ex) { _error = ex.Message; }
+        catch (Exception ex) { _errorAccionReserva = ex.Message; if (_cancelandoReservaId is null) _error = ex.Message; }
         finally { _guardando = false; }
     }
 

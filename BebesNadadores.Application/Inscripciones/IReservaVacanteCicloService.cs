@@ -25,7 +25,45 @@ public sealed record ReservaVacanteItemDto(
     DateTimeOffset FechaReservaUtc, Guid? PagoId,
     Guid? InscripcionId = null, DateTimeOffset? FechaFormalizacionUtc = null,
     DateTimeOffset? FechaPagoUtc = null, bool EsIngresoNuevo = false,
-    TipoDescuento? TipoDescuento = null, decimal? ValorDescuento = null);
+    TipoDescuento? TipoDescuento = null, decimal? ValorDescuento = null)
+{
+    // Los motivos se calculan con el ciclo, turno y alumno reales desde el servicio.
+    // El estado por sí solo no alcanza para mostrar acciones operativas.
+    public string? MotivoNoCobrar { get; init; }
+    public string? MotivoNoLiberar { get; init; }
+    public bool PuedeCobrar => Estado != EstadoReservaVacanteCiclo.Cancelada
+        && !PagoId.HasValue && MotivoNoCobrar is null;
+    public bool PuedeLiberar => Estado != EstadoReservaVacanteCiclo.Cancelada
+        && !PagoId.HasValue && !InscripcionId.HasValue && MotivoNoLiberar is null;
+}
+
+/// <summary>Reglas compartidas entre el listado y la validación transaccional.</summary>
+public static class ReglasAccionesReservaVacante
+{
+    public static string? MotivoNoCobrar(EstadoReservaVacanteCiclo estado, bool tienePago,
+        bool tieneInscripcion, EstadoCicloLectivo estadoCiclo, DateOnly hoy, DateOnly inicio,
+        bool alumnoActivo, bool turnoVigente)
+    {
+        if (estado == EstadoReservaVacanteCiclo.Cancelada) return "No se puede cobrar una reserva cancelada.";
+        if (tienePago) return "La reserva ya está pagada. No se registró otro cobro.";
+        if (!alumnoActivo) return "El alumno está inactivo.";
+        if (estadoCiclo == EstadoCicloLectivo.Cerrado || (hoy >= inicio && !tieneInscripcion))
+            return "El ciclo está cerrado o ya comenzó sin inscripción asociada. Revisá el cobro manualmente.";
+        if (!turnoVigente) return "El turno de la reserva ya no está vigente.";
+        return null;
+    }
+
+    public static string? MotivoNoLiberar(EstadoReservaVacanteCiclo estado, bool tienePago,
+        bool tieneInscripcion, EstadoCicloLectivo estadoCiclo, DateOnly hoy, DateOnly inicio)
+    {
+        if (estado == EstadoReservaVacanteCiclo.Cancelada) return "La reserva ya está cancelada.";
+        if (tieneInscripcion) return "La reserva tiene una inscripción asociada. Gestioná la baja desde la inscripción.";
+        if (tienePago) return "Primero anulá el pago de la reserva; después podrás liberar el lugar.";
+        if (estadoCiclo == EstadoCicloLectivo.Cerrado || hoy >= inicio)
+            return "El ciclo está cerrado o ya comenzó. No se puede liberar desde este formulario.";
+        return null;
+    }
+}
 
 /// <summary>Evaluación de una reserva antes de crear su inscripción al ciclo.</summary>
 public sealed record ReservaFormalizacionItemDto(

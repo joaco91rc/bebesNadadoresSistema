@@ -46,3 +46,26 @@
 .fiscal-error-message{border:1px solid var(--mud-palette-error);background:rgba(220,55,70,.07);padding:14px;border-radius:9px;line-height:1.5;overflow-wrap:anywhere}
 .fiscal-errors-stat strong{color:var(--mud-palette-error)}
 .fiscal-errors-stat button{margin-top:8px;font-size:.8rem}
+
+/* Conciliación manual: selección y totales visibles en el mismo cuadro. */
+.fiscal-dialog.fiscal-conciliacion-dialog{width:min(1120px,100%);max-height:92vh;gap:12px;min-width:0}
+.fiscal-conciliacion-dialog h2{margin:0;font-size:1.5rem}
+.fiscal-conciliacion-dialog p{margin:0;color:var(--mud-palette-text-secondary);line-height:1.45}
+.fiscal-conciliacion-dialog .fiscal-header{align-items:flex-start}
+.fiscal-conciliacion-totales{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.fiscal-conciliacion-totales>div{border:1px solid rgba(80,145,180,.32);border-radius:10px;padding:14px;background:rgba(38,141,179,.07)}
+.fiscal-conciliacion-totales small{display:block;color:var(--mud-palette-text-secondary)}
+.fiscal-conciliacion-totales strong{font-size:1.35rem;display:block;margin-top:4px;font-variant-numeric:tabular-nums}
+.fiscal-match-ok{color:var(--mud-palette-success)!important}
+.fiscal-page button.fiscal-conciliar-button{background:#147fb0;color:#fff;border-color:#2298c8}
+.fiscal-conciliar-stat strong{color:var(--mud-palette-warning)}
+.fiscal-conciliar-stat button{margin-top:8px;font-size:.8rem}
+.fiscal-pagos-count{font-size:.8rem;color:var(--mud-palette-text-secondary)}
+.fiscal-pagos-table{margin:0;max-height:38vh;min-height:100px;border:1px solid rgba(80,145,180,.25);border-radius:10px}
+.fiscal-pagos-table table{min-width:760px}
+.fiscal-pagos-table th{position:sticky;top:0;background:var(--mud-palette-surface);z-index:1}
+.fiscal-pagos-table td{vertical-align:middle;padding:9px}
+.fiscal-pago-importe{white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
+.fiscal-pago-elegido{background:rgba(39,184,230,.13)}
+.fiscal-conciliacion-dialog>small{color:var(--mud-palette-text-secondary);line-height:1.4}
+@media(max-width:700px){.fiscal-conciliacion-totales{grid-template-columns:1fr}.fiscal-pagos-table{max-height:30vh}.fiscal-conciliacion-dialog{padding:12px}.fiscal-conciliacion-totales strong{font-size:1.1rem}}

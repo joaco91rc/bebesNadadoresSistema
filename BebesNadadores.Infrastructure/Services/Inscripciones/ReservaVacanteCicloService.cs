@@ -306,22 +306,11 @@ public sealed class ReservaVacanteCicloService(
             .FirstOrDefaultAsync(x => x.Id == reservaId, ct)
             ?? throw new InvalidOperationException("La reserva indicada no existe.");
 
-        if (reserva.Estado == EstadoReservaVacanteCiclo.Cancelada)
-            throw new InvalidOperationException("No se puede cobrar una reserva cancelada.");
-        if (reserva.PagoId.HasValue)
-            throw new InvalidOperationException("La reserva ya está pagada. No se registró otro cobro.");
-        if (reserva.Bebe.Estado != EstadoBebe.Activo)
-            throw new InvalidOperationException("El alumno está inactivo.");
-        var cicloComenzado = BebesNadadores.Domain.Common.FechaArgentina.Hoy >= reserva.CicloLectivo.FechaInicio;
-        if (reserva.CicloLectivo.Estado == EstadoCicloLectivo.Cerrado ||
-            (cicloComenzado && !reserva.InscripcionId.HasValue))
-            throw new InvalidOperationException("El ciclo está cerrado o ya comenzó sin inscripción asociada. Revisá el cobro manualmente.");
-        if (reserva.Turno.CicloLectivoId != reserva.CicloLectivoId ||
-            reserva.Turno.Estado != EstadoTurno.Activo ||
-            reserva.Turno.VigenteDesde > reserva.CicloLectivo.FechaInicio ||
-            (reserva.Turno.VigenteHasta.HasValue &&
-             reserva.Turno.VigenteHasta.Value < reserva.CicloLectivo.FechaInicio))
-            throw new InvalidOperationException("El turno de la reserva ya no está vigente.");
+        var hoy = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
+        var motivoNoCobrar = MotivoNoCobrar(reserva, hoy);
+        if (motivoNoCobrar is not null)
+            throw new InvalidOperationException(motivoNoCobrar);
+        var cicloComenzado = hoy >= reserva.CicloLectivo.FechaInicio;
 
         var responsableId = reserva.Bebe.Responsables
             .OrderByDescending(x => x.EsContactoPrincipal)
@@ -375,12 +364,9 @@ public sealed class ReservaVacanteCicloService(
         var reserva = await db.ReservasVacantesCiclo.Include(x => x.CicloLectivo)
             .FirstOrDefaultAsync(x => x.Id == reservaId, ct)
             ?? throw new InvalidOperationException("La reserva no existe.");
-        if (reserva.Estado == EstadoReservaVacanteCiclo.Cancelada)
-            throw new InvalidOperationException("La reserva ya está cancelada.");
-        if (reserva.PagoId.HasValue || reserva.InscripcionId.HasValue)
-            throw new InvalidOperationException("Sólo se puede liberar una reserva sin pago ni inscripción asociada.");
-        if (BebesNadadores.Domain.Common.FechaArgentina.Hoy >= reserva.CicloLectivo.FechaInicio)
-            throw new InvalidOperationException("El ciclo ya comenzó. No se puede liberar desde este formulario.");
+        var motivoNoLiberar = MotivoNoLiberar(reserva, BebesNadadores.Domain.Common.FechaArgentina.Hoy);
+        if (motivoNoLiberar is not null)
+            throw new InvalidOperationException(motivoNoLiberar);
 
         reserva.Estado = EstadoReservaVacanteCiclo.Cancelada;
         reserva.ModificadoUtc = DateTimeOffset.UtcNow;
@@ -388,6 +374,21 @@ public sealed class ReservaVacanteCicloService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
     }
+
+    private static string? MotivoNoCobrar(ReservaVacanteCiclo reserva, DateOnly hoy) =>
+        ReglasAccionesReservaVacante.MotivoNoCobrar(
+            reserva.Estado, reserva.PagoId.HasValue, reserva.InscripcionId.HasValue,
+            reserva.CicloLectivo.Estado, hoy, reserva.CicloLectivo.FechaInicio,
+            reserva.Bebe.Estado == EstadoBebe.Activo,
+            reserva.Turno.CicloLectivoId == reserva.CicloLectivoId &&
+            reserva.Turno.Estado == EstadoTurno.Activo &&
+            reserva.Turno.VigenteDesde <= reserva.CicloLectivo.FechaInicio &&
+            (!reserva.Turno.VigenteHasta.HasValue || reserva.Turno.VigenteHasta.Value >= reserva.CicloLectivo.FechaInicio));
+
+    private static string? MotivoNoLiberar(ReservaVacanteCiclo reserva, DateOnly hoy) =>
+        ReglasAccionesReservaVacante.MotivoNoLiberar(
+            reserva.Estado, reserva.PagoId.HasValue, reserva.InscripcionId.HasValue,
+            reserva.CicloLectivo.Estado, hoy, reserva.CicloLectivo.FechaInicio);
 
     public async Task<IReadOnlyList<ReservaVacanteItemDto>> ListarAsync(CancellationToken ct = default)
     {
@@ -401,12 +402,17 @@ public sealed class ReservaVacanteCicloService(
             .Where(i => ids.Contains(i.BebeId) && i.Estado != EstadoInscripcion.Cancelada)
             .GroupBy(i => i.BebeId).Select(g => new { BebeId = g.Key, Inicio = g.Min(i => i.FechaInicio) })
             .ToDictionaryAsync(x => x.BebeId, x => x.Inicio, ct);
+        var hoy = BebesNadadores.Domain.Common.FechaArgentina.Hoy;
         return reservas.Select(x => new ReservaVacanteItemDto(x.Id, x.BebeId,
             $"{x.Bebe.Nombre} {x.Bebe.Apellido}".Trim(), x.CicloLectivo.Anio,
             x.TurnoId, x.Turno.Nombre, x.Importe, x.Estado, x.FechaReservaUtc, x.PagoId,
             x.InscripcionId, x.FechaFormalizacionUtc, x.Pago?.FechaUtc,
             !primeras.TryGetValue(x.BebeId, out var inicio) || inicio >= x.CicloLectivo.FechaInicio,
-            x.TipoDescuento, x.ValorDescuento)).ToList();
+            x.TipoDescuento, x.ValorDescuento)
+        {
+            MotivoNoCobrar = MotivoNoCobrar(x, hoy),
+            MotivoNoLiberar = MotivoNoLiberar(x, hoy)
+        }).ToList();
     }
 
 
